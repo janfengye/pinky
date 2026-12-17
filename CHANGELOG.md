@@ -2,6 +2,26 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2026.1217.6 (2026-12-17)
+
+- Pinky on an Android phone no longer gets stuck on the background screen when its Wireless debugging connection closes while it is sending.
+
+## 2026.1217.5 (2026-12-17)
+
+- Listing the files in an Android phone's Pinky folder no longer hangs, or breaks the next file step, when the phone refuses to read a folder in it.
+
+## 2026.1217.4 (2026-12-17)
+
+- With Route over the cable during tasks on, an Android phone no longer loses its web for the rest of a task when its connection drops for a moment or it moves from the cable to Wi-Fi.
+
+## 2026.1217.3 (2026-12-17)
+
+- Installing an iPhone app from a .app folder now works when its path ends in a slash, as tab completion writes it, instead of being refused as not an app.
+
+## 2026.1217.2 (2026-12-17)
+
+- An approval withdrawn before you answered it (the agent stopped, or the task ended) is now kept with no waiting time, instead of a huge negative one in exported tasks.
+
 ## 2026.1217.1 (2026-12-17)
 
 - New switch in Settings › Phones: Add new Android phones automatically. Turn it off and an Android phone or emulator Pinky hasn't used waits in the list as a new phone until you choose Use; until then Pinky installs nothing on it, changes nothing on it and lets no agent use it. Phones you've used before, and emulators you start from Add phone, connect as before.
