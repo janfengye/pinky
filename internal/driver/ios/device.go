@@ -231,6 +231,17 @@ type Device struct {
 
 	logs appLogs // the apps whose logs a task reads (logs.go)
 
+	// typing is the Type call in progress, nil outside one: typeText sets
+	// and clears it under inputMu, and only that call's steps use it
+	// (typecall.go).
+	typing *typeCall
+	// raxDialFn dials remoteAXService for raxReady; nil: dialRAX over the
+	// link. For tests.
+	raxDialFn func(ctx context.Context, wait time.Duration) (*raxSession, error)
+	// pressFn takes the strokes pressKeys would send; nil: the phone's
+	// virtual keyboard. For tests.
+	pressFn func(strokes []keyStroke) error
+
 	typeStats   TypeStats // guarded by mu
 	inputNote   string    // for the agent, about the last Type (TakeInputNote); guarded by mu
 	keysOnly    bool      // Type skips the pasteboard (TypeByKeys); guarded by mu
@@ -1202,6 +1213,12 @@ func (d *Device) gestureSteps(ctx context.Context, steps []driver.DragStep, onDo
 func (d *Device) strokes(ctx context.Context, strokes [][]driver.DragStep, apart time.Duration, onDown func()) error {
 	d.inputMu.Lock()
 	defer d.inputMu.Unlock()
+	return d.strokesLocked(ctx, strokes, apart, onDown)
+}
+
+// strokesLocked is strokes for a caller that holds inputMu already, such
+// as Type giving a field its focus back (refocus.go).
+func (d *Device) strokesLocked(ctx context.Context, strokes [][]driver.DragStep, apart time.Duration, onDown func()) error {
 	// The whole gesture maps through one description of the screen, read
 	// fresh: the person may have turned the device since the last one, or
 	// folded it, which waitInput then follows to the display in use.
