@@ -762,7 +762,7 @@ const (
 	HelperUnlock     HelperStep = "unlock"     // Xcode waits for the phone to be unlocked
 	// HelperLite is news rather than a step: the app Pinky installs is its
 	// lite build, without a VPN of its own (the team cannot sign one, as a
-	// free Apple ID's cannot), which needs LocalDevVPN from the App Store to
+	// free Apple ID's cannot), which needs LocalDevVPN (no longer in the App Store, #383) to
 	// run tasks on the phone itself. It comes once Xcode has built that
 	// app, and the steps go on; clients tell the person once the install
 	// is done, and keep showing the step before it meanwhile.
@@ -1859,6 +1859,17 @@ var (
 	// may simply try again.
 	ErrConnDropped = errors.New("the connection to the phone dropped before it answered")
 )
+
+// RetryAfterError is an error of Observe that says when the driver asks
+// the phone again: a read sooner fails at once, without asking it, as an
+// iPhone's reads do while its accessibility service does not answer
+// (GitHub issues #273 and #381). What reads the screen on its own, with no
+// agent waiting for the answer (the task's recording), waits RetryAfter
+// before it reads again. Find it with errors.As.
+type RetryAfterError interface {
+	error
+	RetryAfter() time.Duration
+}
 
 // BusyError is ErrBusy with who holds the phone: By "phone" for Pinky on
 // the phone running a task of its own, Task that task's name when it has
