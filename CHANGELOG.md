@@ -2,6 +2,15 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2026.1222.9 (2026-12-22)
+
+- Stop now also covers tasks an agent hands to Pinky. After you stop an agent on a phone, it can't get back there by handing Pinky a new task or carrying on an old one without asking you, and stopping such a task holds the agent itself back too. One card asks you for all of them. You can still continue a stopped task yourself, without a card.
+
+## 2026.1222.8 (2026-12-22)
+
+- Stopping a task no longer locks that agent out of the phone for as long as its session lasts. When it wants to use the phone again, however long after the Stop, Pinky asks you first and says which task you stopped and when. If you deny or don't answer, it can't ask again for at least 10 minutes. Thanks to @tangh.
+- Jumping to a later step of a screen recording now shows the right picture when the phone was turned earlier in the task. Thanks to @pseudoyu.
+
 ## 2026.1222.7 (2026-12-22)
 
 - **Use away from home** now also offers **Enter address…** when Tailscale runs on the computer but Pinky can't see it on the phone. This is for Android phones that keep a proxy app on and run Tailscale in an app that doesn't need Android's VPN. We haven't tried such an app on a phone yet. Thanks to @rr5201314 for the request.
