@@ -2,6 +2,18 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2026.1223.9 (2026-12-23)
+
+- When an iPhone sends no picture and taps do nothing, Pinky now says that a VPN or proxy app on the iPhone may be the cause and to turn it off there. Thanks to @guoronz for finding it.
+
+## 2026.1223.8 (2026-12-23)
+
+- When an iPhone's or iPad's accessibility service stops answering for about two minutes, Pinky now restarts that service once by itself, and asks you to restart the phone only if that doesn't help. We haven't been able to try this on a phone in that state yet. Thanks to @rayyyyw for the detailed logs.
+
+## 2026.1223.7 (2026-12-23)
+
+- On Android, text typed into a field that does not take the focus when tapped, such as a disabled one or a date field that opens a picker, can no longer press a pay button without asking. Thanks to @pseudoyu.
+
 ## 2026.1223.6 (2026-12-23)
 
 - On Android, Pinky now asks before typed text can press a pay button while nothing on the screen has the focus, such as in a payment dialog that just opened. Thanks to @pseudoyu.
