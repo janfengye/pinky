@@ -253,9 +253,9 @@ Stop ends the task and releases the phone. Resume that task only if the user ask
 - **Allow.** All conversations sharing the MCP session, and the tasks it hands Pinky, can use that phone again until the next Stop.
 - **Deny or timeout.** A waiting call gets `approval_denied`. A retry with the matching `approval_id` can also retrieve the user's note while Pinky retains the decision. Other attempts return `stopped` with the next request time. Pinky uses the later of 10 minutes after the card opened and the approval deadline, rounded up to the next whole minute. At that time, `phone_connect` can ask again. It still requires approval.
 
-**Tasks handed to Pinky.** An MCP session and the tasks it hands over with [phone_task_run](#phone_task_run) count as one here. Stopping your own task holds back the next task you hand over, stopping a task you handed over holds back your own `phone_connect` and your other tasks, and all of them share one card and one answer. Other local MCP sessions of the same agent are not affected.
+**Tasks handed to Pinky.** An MCP session and the tasks it hands over with [phone_task_run](#phone_task_run) count as one here. Stopping your own task holds back the next task you hand over, stopping a task you handed over holds back your own `phone_connect` and your other tasks, and all of them share one card and one answer. Other local MCP sessions of the same agent are not affected, unless they inherit the Stop (below).
 
-**Other calls.** Until the user allows it, calls without a lease on that phone return `stopped`, naming the stopped task and how long ago it ended. All of this ends with the MCP session, unless a [newer MCP session over HTTP](#what-http-clients-may-do) inherits it.
+**Other calls.** Until the user allows it, calls without a lease on that phone return `stopped`, naming the stopped task and how long ago it ended. All of this ends with the MCP session, unless a newer one inherits it: any [newer MCP session over HTTP](#what-http-clients-may-do) does, and so does a newer local one if the old one had already closed and its task was waiting for the agent to reconnect when the user pressed Stop (a local session that starts more than a minute after the Stop does not).
 
 If a call could belong to a stopped task on another phone, pass `device` even for `phone_release`. This applies even if that phone was removed. Otherwise Pinky marks the MCP session as [shared](#one-mcp-session-several-tasks) and returns `invalid_argument` before taking over or using another phone.
 
@@ -323,7 +323,7 @@ A `count` of 2 or 3 is judged and approved as one tap at that place: the policy 
 
 The policy checks every element under the finger, not only the smallest: tapping a price label inside a Pay button counts as tapping Pay.
 
-A passcode keypad that the app draws where screenshots do not reach (iOS marks its keys `not_in_screenshot`; nine or more of them carry a digit) takes no taps, by `ref` or by `x`,`y`, in `phone_batch` too: every key of it, Face ID and delete included, may enter or spend a passcode attempt while the person sees blank space. Such taps are refused like typing a password (`blocked_by_policy`, rule `credentials`), and on a virtual phone go through under the same switch ([below](#phone_type)); on a phone they stay refused whatever the switches say. Call `phone_handoff`.
+A passcode keypad that the app draws where screenshots do not reach (iOS marks its keys `not_in_screenshot`; nine or more of them carry a digit) takes no taps, by `ref` or by `x`,`y`, and no swipe or drag that starts on it, in `phone_batch` too: every key of it, Face ID and delete included, may enter or spend a passcode attempt while the person sees blank space. Such touches are refused like typing a password (`blocked_by_policy`, rule `credentials`), and on a virtual phone go through under the same switch ([below](#phone_type)); on a phone they stay refused whatever the switches say. Call `phone_handoff`.
 
 ### phone_type
 
@@ -352,6 +352,8 @@ Pinky reads the field back after typing. Text that reads otherwise, or that went
 | `duration_ms` | 80–1200 | Default 300 |
 
 A swipe that starts near an edge of the screen and moves away from it is a system gesture: on an iPhone it is sent fast and, from the left, right or bottom edge, starts on the edge itself. To go home or back, `phone_key` `home` and `back` are surer than such a swipe.
+
+A swipe that hardly moves, or lets go on the button it started on, may press that button, so the rules judge it as a tap as well: on Pay it asks. To scroll, start clear of buttons or move well past them.
 
 ### phone_pinch
 
@@ -402,7 +404,7 @@ If the icons only trade places or the target moves aside, observe and aim again 
 {"ref": 12, "hold_ms": 800, "via": [{"x": 1170, "y": 1300, "pause_ms": 700}], "to": {"x": 187, "y": 702}}
 ```
 
-The rules judge a drag like a swipe, with the elements under every point it names: the press point, each `via` point (with or without a rest) and `to`, on the screen as it was before the drag. A drop target that shows only during a drag (a Remove or Uninstall area, a folder on another page) is judged by what was under that point before. The approval panel draws the whole route. History says `Dragged “Files”`, or `Dragged from x,y to x,y` when nothing labelled is under the press point.
+The rules judge a drag like a swipe (one that lets go where it pressed counts as a tap too), with the elements under every point it names: the press point, each `via` point (with or without a rest) and `to`, on the screen as it was before the drag. A drop target that shows only during a drag (a Remove or Uninstall area, a folder on another page) is judged by what was under that point before. The approval panel draws the whole route. History says `Dragged “Files”`, or `Dragged from x,y to x,y` when nothing labelled is under the press point.
 
 Android phones drag on their own screen and on the background display; iPhones drag through Device Hub and through Pinky on the iPhone (WebDriverAgent), and Simulators and emulators drag too. An iPhone below iOS 27 without the helper returns `unsupported` and does nothing.
 
@@ -411,6 +413,8 @@ Android phones drag on their own screen and on the background display; iPhones d
 | Argument | Type | Meaning |
 | --- | --- | --- |
 | `key` | `back` `home` `recents` `enter` `tab` `delete` `forward_delete` `escape` `dpad_up` `dpad_down` `dpad_left` `dpad_right` `page_up` `page_down` | Keys the phone lacks return `unsupported` |
+
+When a button has the focus (`focused`), `enter` presses it on Android, and so does `phone_type` with a space in the text or with `submit`. The rules judge that as a tap on the button: on Pay it asks. When nothing on an Android screen has the focus, as in a dialog that just opened, Android focuses an element of its choice on the first key, so `phone_type` without `ref` is then judged as a tap on every button there. Pass `ref` to type into a field.
 
 `home` always works, even in a blocked app, except on an iPhone below iOS 27 without Pinky on the iPhone, WebDriverAgent (see Limits).
 
