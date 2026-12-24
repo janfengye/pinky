@@ -2,6 +2,32 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2026.1225.1 (2026-12-25)
+
+- Sharing a very long text to Pinky on your phone now says that only its first 20,000 characters go with the task, and the answer says so too. On the iPhone, long texts in languages such as Hindi and Thai are no longer refused. Thanks to @pseudoyu.
+- Dragging the timeline of a paused recording always stops on the picture at that time, also on a busy computer, and shows it sooner. Thanks to @pseudoyu.
+
+## 2026.1224.21 (2026-12-24)
+
+- On an Android phone, an approval that has just come up over another app no longer takes a touch meant for that app: it waits half a second first, as on the computer.
+
+## 2026.1224.20 (2026-12-24)
+
+- An approval that just came up or moved no longer takes a click meant for something else: it waits half a second first, so a double-click on Allow answers only one. Thanks to @pseudoyu.
+
+## 2026.1224.19 (2026-12-24)
+
+- When one approval takes the place of another in the floating approval window, a click or a More options menu begun on the first no longer answers the new one, also when a new agent asks to connect. Thanks to @pseudoyu.
+
+## 2026.1224.18 (2026-12-24)
+
+- In Activity, Tab now goes past the list of tasks in one step, and the arrow keys, Home and End move inside it. The list of apps for a new agent works the same way. Thanks to @pseudoyu.
+
+## 2026.1224.17 (2026-12-24)
+
+- On Linux with GNOME, an approval that appears while you type in another app is no longer answered by the Return, Space or Esc you press: click it first, or use Tab. Thanks to @pseudoyu.
+- When one approval takes the place of another in the floating approval window, Return, Space and Esc wait until you click the new one, so you can't answer it before you have read it.
+
 ## 2026.1224.16 (2026-12-24)
 
 - On Linux, you can now quit Pinky from its window with Ctrl+Q or File › Quit, also on desktops that show no tray icon. Thanks to @pseudoyu.
