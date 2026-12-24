@@ -484,7 +484,11 @@ func (g *Gateway) gateOnce(l *lease, approvalID string, action, fresh bool, use 
 		switch r := g.windowUnlock(l, approvalID, use != windowTake); {
 		case r.unlocked() && use == windowStale:
 			// The action was aimed at a screen read before the lock.
-			return g.withCurrentScreen(l, statusResult(StatusStale, "%s", windowStaleMessage))
+			why := windowStaleMessage
+			if r == windowOpened {
+				why = openedStaleMessage
+			}
+			return g.withCurrentScreen(l, statusResult(StatusStale, "%s", why))
 		case r.unlocked():
 			// Everything above may have changed meanwhile.
 			return g.gateOnce(l, approvalID, action, false, windowNone)
@@ -1731,7 +1735,8 @@ func (g *Gateway) ask(ctx context.Context, l *lease, c Call, a Action, p *prep, 
 	info := g.approvals.Open(approval.Request{
 		Kind: approval.KindAction, Binding: g.binding(l, a), Rule: v.Rule, Title: approvalTitle(sa, p, v),
 		Detail: detail, App: app, Agent: l.session.agent.Name, TaskID: l.task.id,
-		DeviceName: l.dev.name(), Screenshot: shot, Target: target, Point: point, To: to, Point2: point2, To2: to2, Path: path, Data: takeSnapshot(cur, p, v),
+		DeviceName: l.dev.name(), Screenshot: shot, Target: target, Point: point, To: to, Point2: point2, To2: to2, Path: path,
+		Screen: screenSize(cur), Data: takeSnapshot(cur, p, v),
 	})
 	if res := g.afterOpen(l, info); res != nil {
 		return info, res
