@@ -2,6 +2,21 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2026.1226.2 (2026-12-26)
+
+- On iPads connected through Pinky on the iPhone (WebDriverAgent), and on iPad Simulators, Pinky now names and reads the app on top when apps are in windows. Before, it could take such a screen for the home screen, so agents saw only the Dock.
+- On such an iPad, when Pinky can't tell which app is on top, as in the app switcher, it says so instead of guessing, and doesn't empty a text field before typing. Agents can open the app to go on.
+- On such an iPad, a tap no longer lands on a notification's banner that lies over an app's window.
+
+## 2026.1226.1 (2026-12-26)
+
+- On iPads connected through Pinky on the iPhone (WebDriverAgent), and on iPad Simulators, agents now tap the right place too when an app is in a window that doesn't fill the screen, whichever way the iPad is turned. When Pinky can't tell where the window is, it gives a place only to items whose text it finds on the screen. Reading an app in a window takes about half a second longer.
+- iPhone apps on such an iPad, which show in the middle of the screen or enlarged, are now tapped in the right place as well.
+
+## 2026.1225.5 (2026-12-25)
+
+- On an iPad, agents now tap the right place when an app is in a window that doesn't fill the screen, and see the items in the window's lower part. Taps could land on another item than the one the agent chose, and than the one Pinky checked against your rules. When Pinky can't tell where the window is, it gives a place only to items whose text it finds on the screen. This doesn't cover iPads connected through Pinky on the iPhone (WebDriverAgent) or iPad Simulators yet: keep the app full screen there.
+
 ## 2026.1225.4 (2026-12-25)
 
 - Ask Pinky now knows the prices of GPT-6.3 Astra, GPT-6.2 Sol, Gemini Neon, Gemini Helium, Qwen4 Max and GLM-5.4 (on Z.ai): you see what they cost, and a long task with them is no longer stopped well before it reaches your cost limit. Thanks to @pseudoyu.
