@@ -16,8 +16,8 @@ import (
 // not, which for a paste is most likely iOS's Allow Paste prompt: such an
 // app reads the pasteboard itself, iOS asks the person first, and nothing
 // is pasted unless they allow it. Pinky cannot see that prompt: it is in
-// neither the app's tree nor the screenshot. Anything else stays a note for
-// the agent, as before.
+// neither the app's tree nor the screenshot. An app switch stops further
+// input. Other inconclusive reads stay a note for the agent.
 //
 // Only the accessibility tree is compared. OCR would also cover apps that
 // show no text in their tree, but a screenshot here would bypass the
@@ -128,6 +128,8 @@ const (
 // shown before: typing the same text over itself changes nothing either.
 func compareShown(before, after shownText, text string) shownVerdict {
 	switch {
+	case before.pid != after.pid:
+		return shownUnknown
 	case after.showing(text) > before.showing(text):
 		return shownSeen
 	case before.complete && after.complete && before.showing(text) == 0 && before.same(after):
@@ -150,17 +152,25 @@ func (d *Device) checkUnread(ctx context.Context, text string, before *shownText
 		return unread, nil
 	}
 	verdict := shownUnknown
+	lastPID := before.pid
 	for deadline := time.Now().Add(shownWait); ; {
 		after, ok := d.readShown(ctx)
 		if !ok {
-			return unread, nil
+			verdict = shownUnknown
+			break
 		}
+		lastPID = after.pid
 		if verdict = compareShown(*before, after, text); verdict == shownSeen || !time.Now().Before(deadline) {
 			break
 		}
 		if err := sleepCtx(ctx, 150*time.Millisecond); err != nil {
 			return "", err
 		}
+	}
+	// A keyboard extension may briefly be in front. If the original app
+	// never came back, a note alone would allow the keys fallback or Return.
+	if lastPID != before.pid {
+		return "", errOtherApp
 	}
 	switch verdict {
 	case shownSeen:
@@ -176,6 +186,12 @@ func (d *Device) checkUnread(ctx context.Context, text string, before *shownText
 	}
 	return unread, nil
 }
+
+// errOtherApp is checkUnread's error when the last walk was of another
+// process than the one before typing. That one may have been a keyboard
+// extension, so it does not say that the app changed. keysFallback does not
+// take it: keys would go to whatever is in front.
+var errOtherApp = errors.New("type: the app in front is not the one Pinky read before typing, so it cannot tell whether the text went in: look at the screen, and check the field before typing again")
 
 // errNotTaken marks checkUnread's error: the screen did not change.
 var errNotTaken = errors.New("type: the screen reads as it did before typing, so the text most likely did not go in")

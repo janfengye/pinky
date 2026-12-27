@@ -2,6 +2,19 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2026.1227.4 (2026-12-27)
+
+- A phone that is unlocked while Pinky reads its screen no longer goes back to showing as locked for a moment.
+- If you turn on screen recording just as Pinky reads a locked phone, the lock screen no longer risks ending up in the recording.
+
+## 2026.1227.3 (2026-12-27)
+
+- A phone that was just unlocked no longer shows as locked for a moment when an older answer about its lock arrives late.
+
+## 2026.1227.2 (2026-12-27)
+
+- On an iPhone, when another app comes to the front while Pinky checks whether pasted text went in, and stays there, Pinky now stops instead of typing the text again or pressing Return in that app. Thanks to @HanjingLaura.
+
 ## 2026.1227.1 (2026-12-27)
 
 - A scheduled task that you pause, edit or delete while Pinky checks the phone for it no longer runs, and the same time never runs twice. Thanks to @HanjingLaura.
