@@ -2,6 +2,14 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2026.1228.5 (2026-12-28)
+
+- On a Youdao YDD011, the live picture in Pinky on the computer is now the right way up, and clicks land where you see them. Thanks to @libukai.
+
+## 2026.1228.4 (2026-12-28)
+
+- On an iPhone, Pinky can now type into a chat's input bar that moves down and loses its focus when the on-screen keyboard hides.
+
 ## 2026.1228.3 (2026-12-28)
 
 - When Pinky can't save that you deleted, paused or resumed a scheduled task, as with a full disk, the task now stays as it was, so you can try again.

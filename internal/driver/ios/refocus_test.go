@@ -161,7 +161,20 @@ func TestKeepFocusUnconfirmed(t *testing.T) {
 		why      string
 	}{
 		{"another label", []raxElement{focusApp(), focusEditor(9, "Reply", 20, 100)}, true, "no element that is confirmed"},
-		{"moved", []raxElement{focusApp(), focusEditor(9, "Message", 20, 110)}, true, "no element that is confirmed"},
+		{"moved up", []raxElement{focusApp(), focusEditor(9, "Message", 20, 90)}, true, "no element that is confirmed"},
+		{"moved sideways too", []raxElement{focusApp(), focusEditor(9, "Message", 30, 300)}, true, "no element that is confirmed"},
+		{"moved too far", []raxElement{focusApp(), focusEditor(9, "Message", 20, 520)}, true, "no element that is confirmed"},
+		{"moved and resized", []raxElement{focusApp(), func() raxElement {
+			e := focusEditor(9, "Message", 20, 300)
+			e.Frame.H = 80
+			return e
+		}()}, true, "no element that is confirmed"},
+		{"moved, another off the screen", []raxElement{focusApp(), focusEditor(9, "Message", 20, 300), func() raxElement {
+			e := focusEditor(10, "Message", 20, 900)
+			e.Visible = false
+			return e
+		}()}, true, "no element that is confirmed"},
+		{"moved, walk cut short", []raxElement{focusApp(), focusEditor(9, "Message", 20, 300)}, false, "whole screen"},
 		{"another identifier", []raxElement{focusApp(), func() raxElement {
 			e := focusEditor(9, "Message", 20, 100)
 			e.Ident = "reply"
@@ -194,6 +207,78 @@ func TestKeepFocusUnconfirmed(t *testing.T) {
 				t.Errorf("error %q; want it to say %q and that nothing was tapped", err, tc.why)
 			}
 		})
+	}
+}
+
+// A chat's input bar sits on the keyboard and drops to the bottom, where the
+// keyboard was, when it hides (GitHub issue #462).
+func TestKeepFocusTapsDroppedEditor(t *testing.T) {
+	snap := focusEditor(7, "Message", 20, 450)
+	low := focusEditor(7, "Message", 20, 740)
+	io := &fakeFocusIO{before: lostFocus, after: &low, complete: true, reads: [][]raxElement{
+		withKeyboard([]raxElement{focusApp(), snap}),
+		{focusApp(), low},
+	}}
+	res, err := keepFocus(context.Background(), io, &snap, refocusTestTimes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := screen.Point{X: 562, Y: 2280} // the middle of 740..780 points
+	if len(io.taps) != 1 || io.taps[0] != want || res.Outcome != "tapped" {
+		t.Fatalf("taps %v, %+v; want one at %v", io.taps, res, want)
+	}
+	if io.readN != 3 {
+		t.Errorf("read the screen %d times, want a second look without the keyboard", io.readN)
+	}
+}
+
+// Without an identifier and a label, a moved field must be the same element.
+func TestKeepFocusDroppedUnlabeled(t *testing.T) {
+	snap := focusEditor(7, "", 20, 450)
+	for id, taps := range map[uint64]int{7: 1, 9: 0} {
+		low := focusEditor(id, "", 20, 740)
+		io := &fakeFocusIO{before: lostFocus, after: &low, complete: true, reads: [][]raxElement{{focusApp(), low}}}
+		_, err := keepFocus(context.Background(), io, &snap, refocusTestTimes)
+		if len(io.taps) != taps || (err == nil) != (taps == 1) {
+			t.Errorf("element %d: taps %v, err %v; want %d taps", id, io.taps, err, taps)
+		}
+	}
+}
+
+// The bar may move again as it takes focus: the element Pinky tapped still
+// counts, another one like it does not.
+func TestKeepFocusMovesAfterTap(t *testing.T) {
+	snap := focusEditor(7, "Message", 20, 450)
+	for id, ok := range map[uint64]bool{7: true, 9: false} {
+		after := focusEditor(id, "Message", 20, 690)
+		io := &fakeFocusIO{before: lostFocus, after: &after, complete: true,
+			reads: [][]raxElement{{focusApp(), focusEditor(7, "Message", 20, 740)}}}
+		res, err := keepFocus(context.Background(), io, &snap, refocusTestTimes)
+		if len(io.taps) != 1 || (err == nil) != ok || (res.Outcome == "tapped") != ok {
+			t.Errorf("focus on element %d: taps %v, %+v, err %v", id, io.taps, res, err)
+		}
+	}
+}
+
+// An input bar that is still moving, or a keyboard that comes back, gets no
+// tap.
+func TestKeepFocusDroppedEditorUnsteady(t *testing.T) {
+	snap := focusEditor(7, "Message", 20, 450)
+	mid, low := focusEditor(7, "Message", 20, 600), focusEditor(7, "Message", 20, 740)
+	for _, tc := range []struct {
+		first, second []raxElement
+		why           string
+	}{
+		{[]raxElement{focusApp(), mid}, []raxElement{focusApp(), low}, "still moving"},
+		{[]raxElement{focusApp(), snap}, []raxElement{focusApp(), low}, "still moving"}, // not dropped yet at first
+		{[]raxElement{focusApp(), mid}, withKeyboard([]raxElement{focusApp(), mid}), "came back"},
+	} {
+		why := tc.why
+		io := &fakeFocusIO{before: lostFocus, after: &low, complete: true, reads: [][]raxElement{tc.first, tc.second}}
+		_, err := keepFocus(context.Background(), io, &snap, refocusTestTimes)
+		if len(io.taps) != 0 || err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: taps %v, err %v", why, io.taps, err)
+		}
 	}
 }
 
