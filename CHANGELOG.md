@@ -2,6 +2,15 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2026.1229.2 (2026-12-29)
+
+- On an iPhone, Pinky can now also type into a chat's input bar that changes its width as it moves down when the on-screen keyboard hides, and it waits for the bar to stop moving first.
+
+## 2026.1229.1 (2026-12-29)
+
+- Long Ask Pinky tasks no longer stop with a 403 or 413 error on model services that limit the size of a request: Pinky now clears old screenshots before a request grows too large. Thanks to @surqing.
+- When Pinky clears old screens during a long task, the pictures you shared with the task now go last.
+
 ## 2026.1228.5 (2026-12-28)
 
 - On a Youdao YDD011, the live picture in Pinky on the computer is now the right way up, and clicks land where you see them. Thanks to @libukai.
