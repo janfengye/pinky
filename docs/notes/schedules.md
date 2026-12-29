@@ -22,6 +22,7 @@ If saving a new or edited schedule fails, the scheduler keeps the previous list 
 - **Condition** and **cooldown**: the agent says in finish whether the condition holds (`Run.Met`). The person is told only when it holds, and at most once per cooldown (none, an hour, a day). If the condition changes during a run, its result stays in the history and is reported under the old condition. It does not count as a match or start a cooldown for the new one.
 - **Paused**: kept, but never due. Run now still works.
 - **Starting a run**: after the host checks the phone, the store checks that the schedule still exists, is active and has not passed that time. A pause, edit, deletion or another tick during the check can therefore prevent a run or skip. If recording the start fails, the task does not run and the time stays due, keeping how long it has waited; the failure is logged.
+- **Retrying a skip**: if saving a skip fails, the next tick checks again without restarting the wait for a busy or disconnected phone. A time already missed gets no new grace period. Run `go test ./internal/schedule -run TestSkipWriteFailureKeepsTheWait` with a fake phone and a temporary file.
 - **Runs**: the last 10, newest first, each with how it ended, its summary, steps and cost. `LastMet` keeps the last run whose condition held even after it drops out of the 10.
 
 Saving a schedule moves its cursor to now, so that an edit never runs a time that was due before it.
@@ -63,6 +64,8 @@ A scheduled task is a task of Pinky's own agent like any other, so the person ca
 ## What the person hears
 
 `Store.Finish` decides (`Run.Notify`): every unattended run is told, except one the person stopped, one whose condition did not hold, and one whose condition held again within the cooldown. Run now is never told (they watch it). Every run, told or not, stays in the schedule's last runs.
+
+If a daily cooldown would end at a time the clocks skip, it moves forward just like a scheduled run. In New York, a notification at 02:30 the day before the spring change allows the next one from 03:30 on the day of the change. An hourly cooldown still counts elapsed minutes. Run `go test ./internal/schedule -run TestCooldownAcrossAClockChange` to check both.
 
 - **Desktop**: a system notification titled with the task, saying how it went ("Done", "Condition met", "Skipped: the phone was locked") and the summary. Clicking it opens the schedule. While Pinky's window is in front, a toast instead.
 - **Android**: a notification on the "Scheduled tasks" channel, which opens the schedule. The core queues it in `State.Notices` until the app says it posted it (`notice_seen`), so a notice survives the app's screen being closed.

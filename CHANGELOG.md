@@ -2,6 +2,27 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2026.1229.7 (2026-12-29)
+
+- In Ask Pinky's usage, on the computer and in the phone apps, a cost just under a dollar now shows as US$1.00 instead of US$1.000. Thanks to @6moran.
+
+## 2026.1229.6 (2026-12-29)
+
+- Scheduled tasks that tell you at most once a day no longer do so too early on the day the clocks go forward, when the wait ends in the hour they skip. Thanks to @HanjingLaura.
+
+## 2026.1229.5 (2026-12-29)
+
+- When an agent waits for the screen to change, Pinky no longer returns at once because the screen has text it read from the picture, as on iPhones.
+- On an iPhone, an agent's swipe back from the left now also works when it starts a little way in from the edge.
+
+## 2026.1229.4 (2026-12-29)
+
+- When Pinky starts in the background, as after an automatic update, it no longer keeps showing a phone's screen in a window you can't see. On an iPhone that kept the camera black and the microphone from working in every app.
+
+## 2026.1229.3 (2026-12-29)
+
+- When Pinky can't save that it skipped a scheduled task because the phone was busy or offline, it no longer waits all over again before telling you. Thanks to @HanjingLaura.
+
 ## 2026.1229.2 (2026-12-29)
 
 - On an iPhone, Pinky can now also type into a chat's input bar that changes its width as it moves down when the on-screen keyboard hides, and it waits for the bar to stop moving first.
