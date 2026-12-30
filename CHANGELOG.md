@@ -2,6 +2,44 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2026.1231.1 (2026-12-31)
+
+- Leaving an iPhone's page or its own window open in Pinky no longer keeps its camera and microphone from working. When no task runs and nobody has used the iPhone in Pinky for a minute, the picture pauses until you move the pointer onto it, and the iPhone can lock by itself again.
+
+## 2026.1230.10 (2026-12-30)
+
+- Handing Android phones back automatically works again by itself after you connect Bluetooth earbuds or a keyboard to the phone. Before, it stopped until the phone connected to Pinky again.
+- After an automatic hand-back, the agent can go on as soon as it has heard of it, without asking for the phone once more.
+
+## 2026.1230.9 (2026-12-30)
+
+- When you take over an Android phone from an agent, Pinky can now hand it back by itself once you have stopped using it for 1, 2 or 5 minutes. It is off at first: turn on "Hand Android phones back automatically" in Settings › Safety. When the agent asked for your help, or the phone is locked or its screen is off, you still hand it back yourself. Thanks to @Shinku-Chen.
+
+## 2026.1230.8 (2026-12-30)
+
+- On Android phones whose system doesn't say directly whether a PIN is set, as with some LineageOS versions, Pinky now also looks at the lock settings. When they say that there is none, it opens the lock screen without a PIN. Thanks to @Shinku-Chen.
+
+## 2026.1230.7 (2026-12-30)
+
+- When an agent asks for your help, it no longer takes your answer to an earlier request for an answer to the new one, such as "signed in" when it asked for an address. It now hears which request you answered, and that you have not seen the new one.
+- When you take over the phone again after handing it back, an agent that missed the hand-back is no longer told that it has control.
+- A request for help that nobody answered in time no longer tells the agent that you declined it.
+
+## 2026.1230.6 (2026-12-30)
+
+- For an Android phone with Work in the background on, you can now turn on "Hide the phone's own screen" in Settings › Phones or in the ⋯ menu under its picture. Pinky's windows then show that screen only when you or a task need it, and a card that waits for a task otherwise.
+- In a small window, the ⋯ menu under a phone's picture now scrolls, so that you can reach all of it.
+
+## 2026.1230.5 (2026-12-30)
+
+- iPhones no longer stay offline after a restart or sleep because the computer's adb server for Android phones doesn't answer. Pinky now looks for Android phones and iPhones side by side.
+- On Windows, an update is no longer undone just because Pinky couldn't look at the new version's process while it started. When a new version does quit as it starts, the update log now says how.
+- Canada's large banks, Wealthsimple and Questrade now count as finance apps: agents can't open them until you allow it for the task. Thanks to @SamuelZ12.
+
+## 2026.1230.4 (2026-12-30)
+
+- Pinky's log now says when it starts and stops receiving an iPhone's screen, and why it stopped. The iPhone's camera stays black in between, so this helps find out why when it does not come back.
+
 ## 2026.1230.3 (2026-12-30)
 
 - When an agent hands Pinky a task and asks how it is going, the answer now says "1 step", "1 minute" and "continued once" instead of "1 steps", "1 minutes" and "continued 1 times". Thanks to @6moran.

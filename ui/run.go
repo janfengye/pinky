@@ -191,7 +191,10 @@ type Settings struct {
 	BlockedApps        []BlockedApp
 	ReadOnly           bool
 	UnlockFromComputer bool
-	HideCodes          bool
+	// AndroidHandBack applies only to direct foreground takeovers.
+	AndroidHandBack        bool
+	AndroidHandBackMinutes int
+	HideCodes              bool
 	// VirtualCredentials lets agents type passwords and one-time codes on
 	// virtual phones (policy.File.VirtualCredentials).
 	VirtualCredentials bool
@@ -241,6 +244,10 @@ type Settings struct {
 	// adb that comes with Pinky, unless another program uses it
 	// (adb.Client.StopPinkyADB); not when Pinky quits for an update.
 	StopADBOnQuit bool
+	// HidePhoneScreen holds the phones, by ID, whose own screen the client
+	// does not show by itself while they work in the background
+	// (hidescreen.go).
+	HidePhoneScreen map[string]bool `json:",omitempty"`
 	// AskPinky shows the box at the top of Tasks that gives Pinky's own
 	// agent a task (Options.Pilot).
 	AskPinky bool
@@ -270,6 +277,20 @@ type Settings struct {
 	// PilotNoMemory keeps tasks from reading and suggesting the person's
 	// notes (Settings › Agents › Ask Pinky › Memory); the notes stay.
 	PilotNoMemory bool
+}
+
+// AndroidHandBackDelay returns zero for manual hand-back. Old settings
+// files and unrecognized choices use two minutes when enabled.
+func (s Settings) AndroidHandBackDelay() time.Duration {
+	if !s.AndroidHandBack {
+		return 0
+	}
+	switch s.AndroidHandBackMinutes {
+	case 1, 5:
+		return time.Duration(s.AndroidHandBackMinutes) * time.Minute
+	default:
+		return 2 * time.Minute
+	}
 }
 
 // PilotConfig is the pilot.Config of the settings.
@@ -434,7 +455,9 @@ type app struct {
 	hidAt  time.Time // when the main window last hid or minimized (mainHid)
 
 	mirrors map[string]*mirror
-	shots   map[string]*mg.Bitmap // approval screenshots by need ID
+	// restAfter is pageRestAfter, but in tests.
+	restAfter time.Duration
+	shots     map[string]*mg.Bitmap // approval screenshots by need ID
 	// An approval's screenshot shown larger: in viewer, a window beside
 	// the floating panel, for the need viewing; over the main window for
 	// the need shotOpen.
@@ -599,7 +622,7 @@ func newApp(api gateway.API, opt Options) *app {
 	a := &app{
 		api: api, opt: opt, ctx: ctx, end: end,
 		sel:     "",
-		mirrors: map[string]*mirror{}, shots: map[string]*mg.Bitmap{},
+		mirrors: map[string]*mirror{}, restAfter: pageRestAfter, shots: map[string]*mg.Bitmap{},
 		noting: map[string]bool{}, notes: map[string]string{}, details: map[string]bool{},
 		floats: true, notices: map[string]func(){}, seenNeed: map[string]bool{}, unlocks: map[string]bool{}, more: map[string]bool{},
 		callQueue:  map[string]chan func(){},
@@ -613,7 +636,7 @@ func newApp(api gateway.API, opt Options) *app {
 	a.comp = companionState{state: map[string]driver.CompanionState{}, checked: map[string]time.Time{},
 		loading: map[string]bool{}, installing: map[string]time.Time{}, err: map[string]string{}, failure: map[string]string{}, later: map[string]bool{},
 		reinstalled: map[string]bool{}, removed: map[string]bool{}}
-	a.bg = bgState{on: map[string]bool{}, busy: map[string]bool{}, phone: map[string]string{}}
+	a.bg = bgState{on: map[string]bool{}, busy: map[string]bool{}, phone: map[string]string{}, once: map[screenAt]string{}}
 	a.rec = recState{views: map[string]*recEntry{}}
 	a.control = map[string]controlText{}
 	a.phoneWins, a.winTop = map[string]*phoneWin{}, map[string]bool{}
@@ -864,6 +887,8 @@ func (a *app) afterRefresh(first bool) {
 			a.sel = a.devices[0].Info.ID
 		}
 	}
+	a.dropHiddenScreens()
+	a.restMirrors()
 	a.loadPINs()
 	a.noteRefusedPINs()
 	a.setAwake(a.anyRunning())
@@ -1118,6 +1143,9 @@ func (a *app) needsOf(deviceID string) []gateway.NeedView {
 // language, a phone that drops fails every touch of a drag, and a
 // driver's error may quote what the person typed.
 func (a *app) call(deviceID, what string, fn func() error) {
+	if m := a.mirrors[deviceID]; m != nil {
+		m.usedAt = time.Now() // the person uses the phone (pageStill)
+	}
 	a.callMu.Lock()
 	q, ok := a.callQueue[deviceID]
 	if !ok {
