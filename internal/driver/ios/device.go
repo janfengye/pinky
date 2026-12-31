@@ -249,6 +249,7 @@ type Device struct {
 
 	typeStats   TypeStats // guarded by mu
 	inputNote   string    // for the agent, about the last Type (TakeInputNote); guarded by mu
+	focusMute   int       // the app process that left askAppFocus unanswered, 0 for none; guarded by mu
 	keysOnly    bool      // Type skips the pasteboard (TypeByKeys); guarded by mu
 	framesAfter time.Time // no frames of the video for pictures until then (capture.go); guarded by mu
 	sampledAt   time.Time // when noteRead last logged a quicker read (sampleNow); guarded by mu
@@ -496,6 +497,7 @@ func (d *Device) startStream(ctx context.Context) error {
 	d.inputAt = m.started.Add(inputSettle)
 	d.streamedLocked(want, m.display, pw, ph)
 	m.setTurn(d.scr.turn())
+	surface := touchSurface(d.scr)
 	shows := d.streamShows
 	probe := multi && !d.hidProbed
 	d.hidProbed = d.hidProbed || multi
@@ -504,7 +506,7 @@ func (d *Device) startStream(ctx context.Context) error {
 	if multi {
 		d.log.Info("iphone: streaming display", "device", d.info.ID, "display", m.display, "tried", ids,
 			"wanted", want, "shows", shows, "picture", fmt.Sprintf("%dx%d", pw, ph), "displays", describeDisplays(ds),
-			"touch_service", surfaceTouchscreen)
+			"touch_service", touchService(surface))
 	}
 	if probe {
 		go d.logHIDServices()

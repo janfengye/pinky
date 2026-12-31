@@ -298,7 +298,7 @@ func keyboardShown(els []raxElement, si screenInfo) (bool, screen.Rect) {
 		return false, screen.Rect{}
 	}
 	scale := raxScale(els[0], si)
-	_, shown, kb := raxScreenElements(turnRaxFrames(els, si, scale), scale, si.Width, si.Height, "")
+	_, shown, kb := raxScreenElements(els, scale, si.Width, si.Height, "")
 	return shown, kb
 }
 
@@ -319,7 +319,6 @@ func sameEditor(els []raxElement, complete bool, snap raxElement, si screenInfo,
 		return raxElement{}, screen.Point{}, "the field had no frame to confirm it by"
 	}
 	scale := raxScale(els[0], si)
-	turned := turnRaxFrames(els, si, scale)
 	sysKeys := systemKeys(els)
 	inKeyboard := make([]bool, len(els))
 	found := -1
@@ -349,7 +348,7 @@ func sameEditor(els []raxElement, complete bool, snap raxElement, si screenInfo,
 	if found < 0 || inKeyboard[found] {
 		return raxElement{}, screen.Point{}, "the screen shows no element that is confirmed to be the same field (the same kind, identifier and label, where it was)" + hint
 	}
-	r := pixelRect(turned[found].Frame, scale, si.Width, si.Height)
+	r := pixelRect(els[found].Frame, scale, si.Width, si.Height)
 	if r.Empty() {
 		return raxElement{}, screen.Point{}, "the field is not on the screen"
 	}
@@ -444,10 +443,11 @@ type deviceFocusIO struct {
 }
 
 func (f deviceFocusIO) focused(ctx context.Context) (*raxElement, error) {
-	o, err := f.rax.focusedElement(ctx)
+	app, o, err := f.rax.focusedIn(ctx)
 	if err != nil || o == nil {
 		return nil, err
 	}
+	f.d.typing.sawFront(app)
 	e, err := f.rax.element(ctx, o)
 	if err != nil {
 		return nil, err
@@ -464,6 +464,10 @@ var errRefocusSpringBoard = errors.New("the home screen is in front")
 // and this read takes none.
 var errRefocusWindow = errors.New("the app is in a window, and Pinky could not tell where on the screen it is")
 
+// errRefocusUnknown: on a second display the process tells which frame the
+// elements are in (frameOwner), and it could not be looked up.
+var errRefocusUnknown = errors.New("Pinky could not tell what is in front")
+
 func (f deviceFocusIO) read(ctx context.Context) ([]raxElement, bool, error) {
 	lim := f.d.walkLimits()
 	wctx, cancel := context.WithTimeout(ctx, lim.Budget+raxRequestTimeout)
@@ -473,8 +477,11 @@ func (f deviceFocusIO) read(ctx context.Context) ([]raxElement, bool, error) {
 		return nil, false, err
 	}
 	if len(els) > 0 && els[0].Object != nil {
-		if app, ok := f.d.appForPID(ctx, uint64(els[0].Object.PID)); ok && app.ID == springBoard {
+		switch f.d.frameOwner(ctx, els[0].Object.PID, f.d.display()) {
+		case ownerSpringBoard:
 			return nil, false, errRefocusSpringBoard
+		case ownerUnknown:
+			return nil, false, errRefocusUnknown
 		}
 		f.d.mu.Lock()
 		windowed := f.d.windowPID == els[0].Object.PID && f.d.window != windowNone
@@ -530,6 +537,9 @@ func (d *Device) attachKeyboard(ctx context.Context, st *TypeStats) (refocusResu
 		default:
 			st.Before = "field"
 			snap = e
+			if d.typing != nil {
+				d.typing.snap = e
+			}
 		}
 	}
 	h, err := d.waitInput(ctx)

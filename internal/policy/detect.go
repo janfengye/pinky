@@ -497,7 +497,8 @@ func sendsChatMessage(t *screen.Element, s *screen.Screen, cats []string) bool {
 		if IsSearchField(e) {
 			continue
 		}
-		if composer || IsCredentialField(e) || e.Bounds.Empty() || !sameRow(e.Bounds, t.Bounds) {
+		// Of a composer's role: a button being typed into is not taken for one.
+		if composer || e.Role != screen.RoleInput || IsCredentialField(e) || e.Bounds.Empty() || !sameRow(e.Bounds, t.Bounds) {
 			return false
 		}
 		composer = true
@@ -1058,10 +1059,11 @@ func isIDCodeWord(w string) bool {
 
 // keyPress returns the tap that a key or typed text comes to when a button
 // has the focus instead of a text field: Android presses the focused button
-// on Enter and on a space, which typing without a field sends as keys. It
-// reports false for anything else.
+// on Enter and on a space, which typing without a field sends as keys. A
+// button counts whatever states it has (pressed). It reports false for
+// anything else.
 func (in Input) keyPress() (Input, bool) {
-	if in.Target == nil || isInput(in.Target) {
+	if in.Target == nil || !pressed(in.Target) {
 		return in, false
 	}
 	switch {
@@ -1074,6 +1076,27 @@ func (in Input) keyPress() (Input, bool) {
 	return in, true
 }
 
+// HoldsCredential reports whether what e shows may be a credential, for
+// masking it: a field that takes one (TakesCredential), or anything the phone
+// marks as secure, such as Android's masked texts.
+func HoldsCredential(e *screen.Element) bool {
+	return e != nil && (e.Has(screen.StatePassword) || TakesCredential(e))
+}
+
+// TakesCredential reports whether e is a field that a credential is typed
+// into: a text field, by its role or as an editable element of any other,
+// that the phone marks as secure or that is one by its name or identifier. A
+// button called by such a name ("Change password") is none, nor is a masked
+// text that nothing is typed into, such as a hidden balance.
+func TakesCredential(e *screen.Element) bool { return isInput(e) && IsCredentialField(e) }
+
+// pressed reports whether a tap on e may press something, which the rules
+// judge by its label: anything but an element whose role is a text field.
+// An editable button is still a button.
+func pressed(e *screen.Element) bool { return e.Role != screen.RoleInput }
+
+// isInput reports whether text can be typed into e. It says nothing about
+// what a tap does (pressed).
 func isInput(e *screen.Element) bool {
 	return e != nil && (e.Role == screen.RoleInput || e.Has(screen.StateEditable))
 }
@@ -1133,7 +1156,7 @@ func detect(in Input, cats []string) []Kind {
 	case OpTap:
 		// A tab only moves between pages, whatever it is called ("Trade",
 		// "Swap" in an exchange's tab bar).
-		if t == nil || isInput(t) || t.Role == screen.RoleList || t.Role == screen.RoleTab {
+		if t == nil || !pressed(t) || t.Role == screen.RoleList || t.Role == screen.RoleTab {
 			break
 		}
 		// A long press on the home screen or in system UI opens a menu

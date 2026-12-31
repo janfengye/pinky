@@ -1069,7 +1069,7 @@ func (g *Gateway) prepare(ctx context.Context, l *lease, a Action, cur *screen.S
 
 	// Until the field is known, any password or code field on the screen
 	// may be the one typed into.
-	p.secret = a.Tool == "type" && (cur == nil || credentialOnScreen(cur))
+	p.secret = a.Tool == "type" && (cur == nil || onScreen(cur, policy.HoldsCredential))
 	if rule, blocked := g.policy.Blocked(fg); blocked && !fgAllowed && a.Tool != "launch" && !(a.Tool == "key" && a.Key == "home") {
 		p.desc = describe(a, p)
 		return p, g.attachScreen(l, blockedAppResult(rule), cur)
@@ -1160,7 +1160,12 @@ func (g *Gateway) prepare(ctx context.Context, l *lease, a Action, cur *screen.S
 		} else if f, ok := cur.Focused(); ok {
 			p.target = &f
 			p.secret = policy.IsCredentialField(&f)
-		} else if credentialOnScreen(cur) && !g.policy.CredentialTypingAllowed(p.input) {
+		} else if g.policy.PasscodeKeypad(p.input) && !g.policy.CredentialTypingAllowed(p.input) {
+			// The passcode's field may take the keys, though the phone lists
+			// it as no text field and says nothing of the focus.
+			p.secret = true
+			return p, &Result{Status: StatusBlocked, Rule: policy.RuleCredentials, Message: passcodeKeypadRefusal}
+		} else if onScreen(cur, policy.TakesCredential) && !g.policy.CredentialTypingAllowed(p.input) {
 			// The focused field is unknown and might be the password field.
 			return p, &Result{Status: StatusBlocked, Rule: policy.RuleCredentials,
 				Message: "This screen has a password or code field and Pinky cannot tell which field has focus. Nothing was done. Pass ref to type into a specific field, or call phone_handoff for credentials."}
@@ -1308,19 +1313,24 @@ func (g *Gateway) onHiddenKeypad(a Action, p *prep, cur *screen.Screen, at scree
 	return &Result{Status: StatusBlocked, Rule: policy.RuleCredentials, Message: hiddenKeypadRefusal}
 }
 
+// passcodeKeypadRefusal answers typing without ref while a passcode's keypad
+// is on the screen (policy.PasscodeKeypad).
+const passcodeKeypadRefusal = "This screen has a keypad for a passcode, and Pinky cannot tell which field has focus, so the text could go in as the passcode. Nothing was done. " +
+	"Pass ref to type into a specific field, or call phone_handoff so the person can enter the passcode."
+
 // hiddenKeypadRefusal answers a touch on an app's passcode keypad that the
 // screenshot does not show (policy.HiddenKeypad).
 const hiddenKeypadRefusal = "This touch is on the app's passcode keypad, which it draws where screenshots do not reach, so the person watching sees blank space there. " +
 	"Pinky treats its keys like a password field: every key, Face ID and delete included, may count as a passcode attempt. Nothing was done. " +
 	"Call phone_handoff so the person can enter the passcode."
 
-func credentialOnScreen(s *screen.Screen) bool {
+// onScreen reports whether is holds for an element of s.
+func onScreen(s *screen.Screen, is func(*screen.Element) bool) bool {
 	if s == nil {
 		return false
 	}
 	for i := range s.Elements {
-		e := &s.Elements[i]
-		if (e.Role == screen.RoleInput || e.Has(screen.StateEditable)) && policy.IsCredentialField(e) {
+		if is(&s.Elements[i]) {
 			return true
 		}
 	}
@@ -1338,7 +1348,7 @@ func pressableByText(a Action, cur *screen.Screen) []screen.Element {
 	}
 	var out []screen.Element
 	for _, e := range cur.Elements {
-		if e.Source == screen.SourceOCR || e.Has(screen.StateDisabled) || e.Has(screen.StateEditable) {
+		if e.Source == screen.SourceOCR || e.Has(screen.StateDisabled) {
 			continue
 		}
 		switch e.Role {
@@ -2895,7 +2905,8 @@ func (g *Gateway) observeOCR(ctx context.Context, d *device, mode readOCR) (*scr
 
 // mayCapture reports whether a driver may capture a screen it read, to
 // read its text by OCR (driver.ObserveOptions.MayCapture): not a locked
-// phone, whose lock screen can show any app's notifications, nor an app
+// phone, whose lock screen can show any app's notifications, nor the
+// phone's list of notifications (screen.Screen.NotificationList), nor an app
 // Pinky cannot name, nor a blocked app, unless the person allowed that app
 // for the lease's task (the person chose so on 2026-11-08). The picture
 // stays in the driver's memory and is dropped once read: only text and
@@ -2906,7 +2917,7 @@ func (g *Gateway) mayCapture(d *device, s *screen.Screen) bool {
 	if recordableScreen(g.policy, s) {
 		return true
 	}
-	if s == nil || s.Locked {
+	if s == nil || s.Locked || s.NoPicture() {
 		return false
 	}
 	if _, blocked := g.policy.Blocked(s.App); !blocked {
@@ -2968,6 +2979,27 @@ var errNoAppShot = errors.New("Pinky cannot tell which app is on the screen yet,
 // notifications from blocked apps.
 var errLockedShot = errors.New("the phone is locked, and its lock screen can show notifications from blocked apps")
 
+// errListShot means the phone's list of notifications is in front: it can
+// show notifications from blocked apps that the read does not list
+// (screen.Screen.NotificationList).
+var errListShot = errors.New("the phone's notifications are open, and they can show notifications from blocked apps; close them (home) and observe again")
+
+// errUncheckedShot means the driver could not find out what else is on the
+// screen (screen.Screen.Unchecked).
+var errUncheckedShot = errors.New("Pinky could not check yet whether something of a blocked app shows on this screen, such as a notification; observe again in a few seconds")
+
+// noPicture is why no picture of s may be given (screen.Screen.NoPicture),
+// nil when one may.
+func noPicture(s *screen.Screen) error {
+	switch {
+	case s.NotificationList:
+		return errListShot
+	case s.Unchecked:
+		return errUncheckedShot
+	}
+	return nil
+}
+
 // errShotTooSlow means the phone answered too slowly for a screenshot and
 // the read that checks it to fit in the call's budget: none was taken, or
 // the one taken came too late to be checked and was dropped.
@@ -3004,6 +3036,9 @@ func (g *Gateway) screenshot(ctx context.Context, d *device, s *screen.Screen, r
 	if s.Locked {
 		return nil, cov, errLockedShot
 	}
+	if err := noPicture(s); err != nil {
+		return nil, cov, err
+	}
 	if s.App.ID == "" && s.App.Name == "" {
 		return nil, cov, errNoAppShot
 	}
@@ -3023,6 +3058,9 @@ func (g *Gateway) screenshot(ctx context.Context, d *device, s *screen.Screen, r
 		return nil, cov, fmt.Errorf("%w: %w", errShotTooSlow, err)
 	}
 	if err != nil {
+		return nil, cov, err
+	}
+	if err := noPicture(after); err != nil {
 		return nil, cov, err
 	}
 	if !recordableScreen(g.policy, after) || after.App != s.App {
@@ -3092,11 +3130,31 @@ func (g *Gateway) screenResult(l *lease, raw *screen.Screen, full bool) *Result 
 		res.Message = unsettledMessage
 	} else if raw.AppHidden {
 		res.Message = appHiddenMessage
+	} else if raw.TreeTooSlow && raw.NoPicture() {
+		res.Message = treeUncheckedMessage
 	} else if raw.TreeTooSlow {
 		res.Message = treeTooSlowMessage
+	} else if raw.Unchecked {
+		res.Message = uncheckedMessage
+	}
+	if rule == "" && raw.TextEarlier {
+		res.Message = strings.TrimSpace(res.Message + " " + textEarlierMessage)
+	}
+	if rule == "" && raw.TextMissing {
+		res.Message = strings.TrimSpace(res.Message + " " + textMissingMessage)
 	}
 	return res
 }
+
+// textEarlierMessage goes with a read whose text is of a picture from before
+// it waited for the phone (screen.Screen.TextEarlier).
+const textEarlierMessage = "The ocr lines were read before Pinky waited for the phone, up to 15 seconds ago: they may have " +
+	"moved or gone since, so observe again before you tap by them."
+
+// textMissingMessage goes with a read that lacks a picture's text
+// (screen.Screen.TextMissing).
+const textMissingMessage = "Pinky could not read text from a picture of the screen this time, so text that no element shows is " +
+	"missing here. Observe again."
 
 // treeTooSlowMessage goes with a read whose element tree the phone did not
 // give in time (screen.Screen.TreeTooSlow): Pinky on the iPhone on a
@@ -3106,6 +3164,18 @@ const treeTooSlowMessage = "Pinky on the iPhone did not give this screen's eleme
 	"from a picture of the screen. Tap by x and y, ask for a screenshot (phone_observe screenshot: true) to see the screen, " +
 	"or use phone_key (back, home) to leave the page; keys work as usual. For the next few minutes, reads of this app " +
 	"ask the phone for fewer of its elements, or none, so that they come sooner."
+
+// treeUncheckedMessage goes with such a read when no picture may be taken
+// either (screen.Screen.NoPicture).
+const treeUncheckedMessage = "Pinky on the iPhone did not give this screen's elements in time, so this read has no refs. " +
+	"Pinky could not check for notifications on the screen yet either, and takes no picture before it has, so there is no " +
+	"screenshot now, and text from the screen may be missing. The phone may still be busy with this screen: try again in a " +
+	"few seconds, or use phone_key (back, home) to leave the page."
+
+// uncheckedMessage goes with a read that lists elements, but not the text of a
+// picture (screen.Screen.Unchecked).
+const uncheckedMessage = "Pinky could not check yet what else shows on this screen, such as a notification or the app under " +
+	"it, so it took no picture: text that only a picture shows may be missing, and there is no screenshot. Observe again in a few seconds."
 
 // appHiddenMessage goes with a read where the phone gave Pinky's
 // accessibility service no window of the app in front, so that the
@@ -3369,7 +3439,9 @@ func (snap *snapshot) changed(cur *screen.Screen, p *prep) bool {
 	}
 	if snap.target != nil {
 		a, b := snap.target, p.target
-		if a.Role != b.Role || a.Label != b.Label || !near(a.Bounds, b.Bounds) || states(*a) != states(*b) {
+		// Another id, or one that came or went, may be another order's
+		// button in the same place (relocate finds a target without one).
+		if a.Role != b.Role || a.Label != b.Label || a.ID != b.ID || !near(a.Bounds, b.Bounds) || states(*a) != states(*b) {
 			return true
 		}
 	}
@@ -3388,6 +3460,14 @@ func (snap *snapshot) changed(cur *screen.Screen, p *prep) bool {
 	return false
 }
 
+// labelElsewhere reports whether an element of s with e's label lies in
+// another place than e.
+func labelElsewhere(s *screen.Screen, e screen.Element) bool {
+	return slices.ContainsFunc(s.Elements, func(o screen.Element) bool {
+		return o.Source != screen.SourceOCR && o.Label == e.Label && !near(o.Bounds, e.Bounds)
+	})
+}
+
 // relocate finds the element the agent knew as ref on the screen it last
 // saw, when the fresh screen gave that element another ref. Refs follow an
 // element's ancestry, which some drivers report differently from one read
@@ -3397,6 +3477,14 @@ func (snap *snapshot) changed(cur *screen.Screen, p *prep) bool {
 // of the same role when exactly one matches, else the only element there of
 // any role (the same iOS button also comes back as text). It gives up when
 // that leaves more than one.
+//
+// An element whose read did not say its id (screen.Element.Unidentified)
+// matches one with an id too: an iPhone first gives a new screen's elements
+// without identifiers and types, a read that gets no more goes by those, and
+// the next read gives every one of them another ref. Not a notification,
+// whose id Pinky gives it, and which may lie where the app's element was;
+// and only when no other place on either screen has the label: a row that
+// moved up into the place of one that went ("Delete" on each) is another.
 func relocate(seen, cur *screen.Screen, ref int) (screen.Element, bool) {
 	if seen == nil || cur == nil {
 		return screen.Element{}, false
@@ -3405,23 +3493,45 @@ func relocate(seen, cur *screen.Screen, ref int) (screen.Element, bool) {
 	if !ok || old.Source == screen.SourceOCR || old.Label == "" {
 		return screen.Element{}, false
 	}
-	var same, any []screen.Element
+	unknown := func(e screen.Element) bool { return e.Unidentified && e.ID == "" }
+	notification := func(e screen.Element) bool { _, ok := screen.NotificationApp(e.ID); return ok }
+	alone := !labelElsewhere(seen, old) && !labelElsewhere(cur, old)
+	// byID has the elements in its place that may be it by their id, and
+	// noID those whose id this read did not say; of each, any role and its.
+	var byID, noID struct{ same, any []screen.Element }
 	for _, e := range cur.Elements {
-		if e.Ref == 0 || e.Source == screen.SourceOCR {
+		if e.Ref == 0 || e.Source == screen.SourceOCR || e.Label != old.Label || !near(e.Bounds, old.Bounds) {
 			continue
 		}
-		if e.Label == old.Label && e.ID == old.ID && near(e.Bounds, old.Bounds) {
-			any = append(any, e)
-			if e.Role == old.Role {
-				same = append(same, e)
+		if !alone && (unknown(old) || unknown(e)) {
+			continue
+		}
+		m := &byID
+		if e.ID != old.ID {
+			switch {
+			case notification(e) || notification(old):
+				continue
+			case unknown(old):
+			case unknown(e):
+				m = &noID
+			default:
+				continue
 			}
 		}
+		m.any = append(m.any, e)
+		if e.Role == old.Role {
+			m.same = append(m.same, e)
+		}
+	}
+	m := byID
+	if len(m.any) == 0 {
+		m = noID
 	}
 	switch {
-	case len(same) == 1:
-		return same[0], true
-	case len(same) == 0 && len(any) == 1:
-		return any[0], true
+	case len(m.same) == 1:
+		return m.same[0], true
+	case len(m.same) == 0 && len(m.any) == 1:
+		return m.any[0], true
 	}
 	return screen.Element{}, false
 }

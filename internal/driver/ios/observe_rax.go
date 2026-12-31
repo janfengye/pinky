@@ -449,6 +449,11 @@ func (d *Device) observeRAX(ctx context.Context, opt driver.ObserveOptions, st *
 		st.Trace = append(st.Trace, fmt.Sprintf(format, args...))
 	})
 	s.SystemInFront = !named && !locked && d.systemInFront(ctx, els[0], s.App)
+	// Which element has the focus, where none says so itself (appfocus.go).
+	appFocus := func() *axpObject { return nil }
+	if !locked && !s.SystemInFront {
+		appFocus = d.askAppFocus(ctx, rax, els)
+	}
 	if web := hasWeb(els); web || st.Complete {
 		// A read that ended early (the app's own two or three elements
 		// before the phone stopped answering) does not tell that a page
@@ -483,11 +488,11 @@ func (d *Device) observeRAX(ctx context.Context, opt driver.ObserveOptions, st *
 		lines, shot = nil, nil
 		st.Trace = append(st.Trace, "the picture, a frame of the video, was turned as the display info says: left out")
 	}
-	frontApp, _ := d.appForPID(ctx, uint64(app.Object.PID))
-	frontSB := frontApp.ID == springBoard
-	// SpringBoard's frames may come in the device's own frame, a quarter
-	// turn from the interface's (axframes.go).
-	sbQ := sbTurn(si, doubt != nil)
+	who := d.frameOwner(ctx, app.Object.PID, si)
+	frontSB := who == ownerSpringBoard
+	// SpringBoard's frames may come in the device's own frame, turned from
+	// the interface's (axframes.go).
+	sbF := sbTurn(si, doubt != nil)
 	windowPID, window := 0, noWindow
 	if !frontSB && !locked && deviceWord(d.info.Model) == "iPad" {
 		var win axpRect
@@ -508,20 +513,12 @@ func (d *Device) observeRAX(ctx context.Context, opt driver.ObserveOptions, st *
 	d.mu.Lock()
 	d.windowPID, d.window = windowPID, window
 	d.mu.Unlock()
-	var scale float64
-	if frontSB {
-		scale = sbScale(app, si)
-	} else {
-		scale = raxScale(app, si)
-	}
-	els = turnRaxFrames(els, si, scale)
-	if frontSB {
-		var turned bool
-		if els, turned = turnSpringBoard(els, app.Object.PID, sbQ, scale, si.Width, si.Height, true, false); turned {
-			st.Trace = append(st.Trace, "SpringBoard's frames are in the device's own frame: turned into the interface's")
-		}
+	els, scale, turned := placeFrames(els, si, who, doubt != nil)
+	if turned {
+		st.Trace = append(st.Trace, "SpringBoard's frames are in the device's own frame: turned into the interface's")
 	}
 	d.noteFront(app.Object, frontSB)
+	overScale := overlayScale(si, scale)
 	var covered []screen.Rect
 	var dialog, notes []screen.Element
 	var shownOver []sbOverlay
@@ -529,15 +526,15 @@ func (d *Device) observeRAX(ctx context.Context, opt driver.ObserveOptions, st *
 		if over, ok := d.springBoardOverlays(sbDone, sbWait); ok && len(over) > 0 {
 			shownOver = over
 			var dlg []raxElement
-			over = turnOverlays(over, sbQ, scale, si.Width, si.Height)
-			s.Events, covered, dlg, notes = d.overlayEvents(ctx, over, scale, si.Width, si.Height)
-			dialog = dialogElements(d.springBoardElement(), dlg, scale, si.Width, si.Height)
+			over = turnOverlays(over, sbF, overScale, si.Width, si.Height)
+			s.Events, covered, dlg, notes = d.overlayEvents(ctx, over, overScale, si.Width, si.Height)
+			dialog = dialogElements(d.springBoardElement(), dlg, overScale, si.Width, si.Height)
 			st.Trace = append(st.Trace, fmt.Sprintf("SpringBoard shows %d overlays over the app", len(over)))
 		} else if ok {
-			d.overlayEvents(ctx, nil, scale, si.Width, si.Height) // forget the ones gone
+			d.overlayEvents(ctx, nil, overScale, si.Width, si.Height) // forget the ones gone
 		}
 	}
-	d.noteReadOverlays(scale, sbQ, si.Width, si.Height, shownOver)
+	d.noteReadOverlays(overScale, sbF, si.Width, si.Height, shownOver)
 	// What AssistiveTouch shows lies over everything, the home screen and
 	// the lock screen too (assistivetouch.go). The text OCR read under it
 	// is not the app's. Its process is listed again, when that is due, now
@@ -554,6 +551,9 @@ func (d *Device) observeRAX(ctx context.Context, opt driver.ObserveOptions, st *
 	if shown, n := shownInPicture(els, scale, si.Width, si.Height, lines); n > 0 {
 		els = shown
 		st.Trace = append(st.Trace, fmt.Sprintf("%d elements the phone calls not visible are in the picture", n))
+	}
+	if o := appFocus(); o != nil {
+		els = markAppFocus(els, o)
 	}
 	s.Elements, s.Keyboard, s.KeyboardFrame = raxScreenElements(els, scale, si.Width, si.Height, s.App.ID, covered...)
 	if window == windowUnsure {
@@ -683,6 +683,38 @@ const traitRemoteHost = 1 << 34
 // macOS 27.2), whose bit 23 is the status bar element trait the status
 // bar's items carry.
 const traitSecureText = 1 << 24
+
+// secure reports whether the phone marks e as a secure text field, by its
+// type or its trait, whatever role it is listed with.
+func (e raxElement) secure() bool {
+	return e.Type == xcSecureTextField || e.Traits&traitSecureText != 0
+}
+
+// UIKit's private traits of what text is typed into (docs/notes/ios.md,
+// "Traits"): one that takes text, and one being edited.
+const (
+	traitTextEntry = 1 << 18
+	traitIsEditing = 1 << 21
+)
+
+// typing reports whether e has the focus and the phone says it is a text
+// field, by the translator's role or a trait: an app's own field may have
+// the type of a button (GitHub issue #487, Flutter). The focus alone does
+// not say so, nor does a keyboard on the screen.
+func (e raxElement) typing() bool { return e.Focused && e.textEvidence() }
+
+// textEvidence is what typing goes by besides the focus.
+func (e raxElement) textEvidence() bool {
+	return e.AXRole == axpRoleTextField || e.Traits&(traitTextEntry|traitIsEditing) != 0
+}
+
+// takesText reports whether e, listed with role, is a text field: one by
+// its role, one the phone marks as secure, or one being typed into. A
+// switch or check box is none by its focus.
+func takesText(e raxElement, role string) bool {
+	return role == screen.RoleInput || e.secure() ||
+		e.typing() && role != screen.RoleSwitch && role != screen.RoleCheckbox
+}
 
 const (
 	// raxPushAfter: a push whose first tree arrives sooner than this after
@@ -846,7 +878,11 @@ func (d *Device) raxTree(ctx context.Context, rax *raxSession, trace *[]string, 
 		if first == nil || first.start != t.start {
 			note("first push with new or unnamed elements, %v after the input", t.start.Sub(input).Round(time.Millisecond))
 			first = t
-			second = time.After(raxSecondPush)
+			if second == nil {
+				// Once a read: a text that keeps changing pushes a new
+				// tree each time, and would put the end off.
+				second = time.After(raxSecondPush)
+			}
 		}
 		return nil
 	}
@@ -1046,6 +1082,7 @@ func raxScreenElements(els []raxElement, scale float64, w, h int, appID string, 
 		out = append(out, screen.Element{
 			Role: role, Label: label, Bounds: r, States: states,
 			Source: screen.SourceTree, Path: paths[i], ID: e.Ident, Content: raxContent(e, role), Hint: raxHint(e, role),
+			Unidentified: e.Bare && e.Ident == "",
 		})
 		at = append(at, walkedEl{pos: i, area: inArea[i], web: e.Web, bars: barsOf(els, rects, inArea, i, bar), pad: tapReach(e.Type, scale)})
 	}
@@ -1524,7 +1561,6 @@ func raxRole(e raxElement, inTabBar bool) (string, []string) {
 		states = append(states, screen.StateEditable)
 	case xcSecureTextField:
 		role = screen.RoleInput
-		states = append(states, screen.StateEditable, screen.StatePassword)
 	case xcStaticText:
 		role = screen.RoleText
 	case xcTab:
@@ -1542,9 +1578,6 @@ func raxRole(e raxElement, inTabBar bool) (string, []string) {
 		case axpRoleTextField:
 			role = screen.RoleInput
 			states = appendState(states, screen.StateEditable)
-			if e.Traits&traitSecureText != 0 {
-				states = appendState(states, screen.StatePassword)
-			}
 		case axpRoleImage:
 			if role == screen.RoleOther {
 				role = screen.RoleImage
@@ -1573,8 +1606,16 @@ func raxRole(e raxElement, inTabBar bool) (string, []string) {
 	if inTabBar && role == screen.RoleButton {
 		role = screen.RoleTab
 	}
-	if role == screen.RoleInput && e.Focused {
-		states = append(states, screen.StateFocused)
+	// The role stays, as refs go by it: a field keeps its ref as it gets the
+	// focus.
+	if takesText(e, role) {
+		states = appendState(states, screen.StateEditable)
+		if e.secure() {
+			states = appendState(states, screen.StatePassword)
+		}
+		if e.Focused {
+			states = append(states, screen.StateFocused)
+		}
 	}
 	if e.Selected || e.Traits&traitSelected != 0 {
 		states = appendState(states, screen.StateSelected)
@@ -1587,9 +1628,10 @@ func raxRole(e raxElement, inTabBar bool) (string, []string) {
 
 // raxContent is the text typed into a text field that raxLabel shows: its
 // value, unless that is its placeholder (an empty field on iOS 27 has its
-// placeholder as its value too), its label, or a password field's dots.
+// placeholder as its value too), its label, or the dots of
+// a secure field.
 func raxContent(e raxElement, role string) string {
-	if role != screen.RoleInput {
+	if !takesText(e, role) {
 		return ""
 	}
 	value := strings.TrimSpace(e.ValueText)
@@ -1597,7 +1639,7 @@ func raxContent(e raxElement, role string) string {
 		value = strings.TrimSpace(e.Value)
 	}
 	if value == "" || value == strings.TrimSpace(e.Placeholder) || value == strings.TrimSpace(e.Label) ||
-		e.Type == xcSecureTextField || e.Traits&traitSecureText != 0 {
+		e.secure() && hiddenText(value) {
 		return ""
 	}
 	return value
@@ -1607,7 +1649,7 @@ func raxContent(e raxElement, role string) string {
 // where raxLabel names it by its typed text (screen.Element.Hint): a field
 // with no label, such as a web page's password field that shows its text.
 func raxHint(e raxElement, role string) string {
-	if role != screen.RoleInput {
+	if !takesText(e, role) {
 		return ""
 	}
 	return strings.TrimSpace(e.Placeholder)

@@ -102,6 +102,11 @@ type Element struct {
 	// shade, or its card in recent apps. Label says so; pictures of the
 	// screen cover Bounds, and are not taken when Bounds is empty.
 	Hidden bool
+	// Unidentified: this read did not say what ID the element has, or
+	// whether it has one, and Role is a guess (an iPhone gives a new screen's
+	// elements without identifiers and types first). The next read may give
+	// the same element an ID, another role and so another ref.
+	Unidentified bool
 }
 
 // notificationID starts the ID of an element that stands for a
@@ -243,9 +248,33 @@ type Screen struct {
 	// and the driver names the app beneath it (an iPhone's Face ID or
 	// passcode prompt, an alert, a share sheet) or cannot tell what it is.
 	// A field on such a screen may take the phone's own passcode
-	// (policy.PhoneLockScreen).
+	// (policy.PhoneLockScreen), and blocked apps' cards are looked for on
+	// it as on a system screen (gateway.hideBlocked).
 	SystemInFront bool
+	// NotificationList: the phone's list of notifications (an iPhone's
+	// Notification Center) is in front and may show more than Elements
+	// list, such as the notification behind the first one of a stack. No
+	// picture of such a screen is given or kept, nor its text read by OCR
+	// (NoPicture), and blocked apps' notifications are looked for in it as
+	// on the lock screen (gateway.hideBlocked).
+	NotificationList bool
+	// Unchecked: the driver could not find out what else is on the screen,
+	// such as a notification over App, another app under what the phone shows
+	// or one still sliding off the screen, which the next read may. It is
+	// treated as NotificationList is, but for what the agent is told.
+	Unchecked bool
+	// TextEarlier: the OCR lines are of a picture taken before the driver
+	// waited for the element tree, up to some 15 seconds before the read
+	// ended, so they may have moved or gone.
+	TextEarlier bool
+	// TextMissing: a picture's text belongs in the read and is not there: the
+	// picture or its recognition failed, or the screen changed around it.
+	TextMissing bool
 }
+
+// NoPicture reports whether the screen may show what the read does not list,
+// so that no picture of it may be given or kept.
+func (s *Screen) NoPicture() bool { return s.NotificationList || s.Unchecked }
 
 // Find returns the element with the given ref.
 func (s *Screen) Find(ref int) (Element, bool) {
@@ -298,7 +327,11 @@ func (s *Screen) Header() string {
 		parts = append(parts, "app hidden from accessibility: OCR text only")
 	}
 	if s.TreeTooSlow {
-		parts = append(parts, "element tree too slow: OCR text only")
+		if s.NoPicture() && !s.TextEarlier || s.TextMissing {
+			parts = append(parts, "element tree too slow")
+		} else {
+			parts = append(parts, "element tree too slow: OCR text only")
+		}
 	}
 	if f, ok := s.Focused(); ok && f.Ref != 0 {
 		parts = append(parts, fmt.Sprintf("focus [%d]", f.Ref))

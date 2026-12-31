@@ -17,7 +17,14 @@ import (
 // app reads the pasteboard itself, iOS asks the person first, and nothing
 // is pasted unless they allow it. Pinky cannot see that prompt: it is in
 // neither the app's tree nor the screenshot. An app switch stops further
-// input. Other inconclusive reads stay a note for the agent.
+// input. An app that changed otherwise is a note for the agent, unless the
+// field itself is found as it was (heldField); when nothing tells, as
+// without a whole read before and after, typing is an error too (errUnread,
+// GitHub issue #487), and Return is not pressed.
+//
+// A field whose value read before typing, and not after, has only itself to
+// compare (heldField): a walk before every typing would cost up to a second
+// for the sake of the few fields that stop answering.
 //
 // Only the accessibility tree is compared. OCR would also cover apps that
 // show no text in their tree, but a screenshot here would bypass the
@@ -142,25 +149,181 @@ func compareShown(before, after shownText, text string) shownVerdict {
 // the paste's own wait: apps redraw a moment after the keys.
 const shownWait = 1500 * time.Millisecond
 
+// heldField is the focused field as it was before typing: its element and
+// its value, nil when unknown. front is the process of the app that was in
+// front then, which need not be the field's own: a web page's fields are
+// WebKit's.
+//
+// whole says that el was read whole, its label and place among the rest.
+type heldField struct {
+	el    raxElement
+	whole bool
+	value *string
+	front int
+}
+
+// heldField describes the field typing goes into, from what was read of it
+// already: el and value from focusedField (nil when that failed) and the
+// element attachKeyboard read. It returns nil when neither knows it.
+// Callers hold inputMu.
+func (d *Device) heldField(el *axpObject, value *string) *heldField {
+	var h heldField
+	if c := d.typing; c != nil && c.snap != nil && c.snap.Object != nil && (el == nil || *el == *c.snap.Object) {
+		h.el, h.whole, h.value = *c.snap, true, &c.snap.Value
+	}
+	if el != nil {
+		h.el.Object, h.value = el, value
+	}
+	if h.el.Object == nil {
+		return nil
+	}
+	if d.typing != nil {
+		h.front = d.typing.front
+	}
+	return &h
+}
+
+// frontPID is the process of the app in front before typing, 0 when unknown.
+func (h *heldField) frontPID() int {
+	if h == nil {
+		return 0
+	}
+	return h.front
+}
+
+// heldState is what a walk after typing shows of a held field.
+type heldState int
+
+const (
+	heldUnknown heldState = iota // the walk does not have it, or it reads otherwise
+	heldTook                     // it shows the text
+	heldSame                     // it reads as before typing, or empty
+	heldApart                    // heldUnknown, for a field of another process than the app, whose text shownText leaves out
+)
+
+// look finds the field in a walk (find), and tells what it shows of the text:
+// in its value, or in a label that is another than before, as an app's own
+// field may be named by what is in it (GitHub issue #487: `button "hello"`).
+// Appended text that leaves the value as it was does not count.
+func (h *heldField) look(els []raxElement, text string, appended bool, spaces string) heldState {
+	at, itself := h.find(els)
+	if at < 0 {
+		return heldUnknown
+	}
+	v, label := els[at].Value, els[at].Label
+	same := h.value != nil && v == *h.value
+	relabeled := h.whole && strings.TrimSpace(label) != strings.TrimSpace(h.el.Label)
+	switch {
+	case !(appended && (h.value == nil || same)) && typedAs(v, text, appended, h.value, spaces):
+		return heldTook
+	case relabeled && typedAs(label, text, appended, &h.el.Label, spaces):
+		return heldTook
+	case !itself || relabeled:
+	case same, h.value != nil && (v == "" || v == els[at].Placeholder):
+		// Typing clears the field first, which then has its placeholder.
+		return heldSame
+	}
+	return heldUnknown
+}
+
+// find returns where the field is in a walk, -1 when that cannot be told:
+//
+//   - the very same element;
+//   - else, as apps build theirs anew, the only one of its kind, with an
+//     identifier or a label to know it by;
+//   - else the only one like it but for the label, which may show the text
+//     now: where the field was, or, for one the phone calls a text field (the
+//     translator's role), anywhere. A button elsewhere that has the text is
+//     not the field.
+//
+// itself is false for the last, which only the text can tell to be the field.
+func (h *heldField) find(els []raxElement) (at int, itself bool) {
+	only := func(is func(raxElement) bool) int {
+		at := -1
+		for i, e := range els {
+			if e.Object == nil || !is(e) {
+				continue
+			}
+			if at >= 0 {
+				return -1
+			}
+			at = i
+		}
+		return at
+	}
+	if i := only(func(e raxElement) bool { return *e.Object == *h.el.Object }); i >= 0 {
+		return i, true
+	}
+	if !h.whole {
+		return -1, false
+	}
+	if h.el.Ident != "" || strings.TrimSpace(h.el.Label) != "" {
+		if i := only(func(e raxElement) bool { return sameEditorKind(e, h.el) }); i >= 0 {
+			return i, true
+		}
+	}
+	alike := func(e raxElement) bool {
+		e.Label = h.el.Label
+		return sameEditorKind(e, h.el) && e.textEvidence() == h.el.textEvidence()
+	}
+	if i := only(func(e raxElement) bool {
+		there := e
+		there.Label = h.el.Label
+		return alike(e) && sameEditorElement(there, h.el)
+	}); i >= 0 {
+		return i, false
+	}
+	if h.el.AXRole == axpRoleTextField {
+		return only(alike), false
+	}
+	return -1, false
+}
+
 // checkUnread is checkTyped for a field that cannot be read: it compares
-// what the app shows now with before (nil when it could not be read before
-// typing), as described at the top of this file. Callers hold inputMu.
-func (d *Device) checkUnread(ctx context.Context, text string, before *shownText, method string, st *TypeStats) (string, error) {
+// what the app shows now with before (nil when it was not read before
+// typing), as described at the top of this file, and asks inField (nil when
+// the field is unknown) what the field shows. frontPID is the
+// app in front before typing, for when before does not tell. Callers hold
+// inputMu.
+func (d *Device) checkUnread(ctx context.Context, text string, before *shownText, frontPID int, inField func([]raxElement) heldState, method string, st *TypeStats) (string, error) {
 	const unread = "Pinky could not read the field back to check the text; look at the screen to be sure."
 	st.Checked = "unreadable"
-	if before == nil {
-		return unread, nil
+	if before == nil && inField == nil {
+		return "", d.unreadError(ctx, method, st)
 	}
-	verdict := shownUnknown
-	lastPID := before.pid
+	pid := frontPID
+	if before != nil {
+		pid = before.pid
+	}
+	verdict, changed := shownUnknown, false
+	lastPID := pid
 	for deadline := time.Now().Add(shownWait); ; {
-		after, ok := d.readShown(ctx)
+		els, complete, ok := d.walkShown(ctx, d.walkLimits())
 		if !ok {
-			verdict = shownUnknown
+			verdict, changed = shownUnknown, false
 			break
 		}
+		after := shownFrom(els, complete)
 		lastPID = after.pid
-		if verdict = compareShown(*before, after, text); verdict == shownSeen || !time.Now().Before(deadline) {
+		if before != nil {
+			verdict = compareShown(*before, after, text)
+			// A walk cut short differs by what it did not reach.
+			changed = before.complete && after.complete && !before.same(after)
+		}
+		if inField != nil && after.pid == pid {
+			switch inField(els) {
+			case heldTook:
+				verdict = shownSeen
+			case heldSame:
+				// Whatever else changed is not the text.
+				changed = false
+			case heldApart:
+				if verdict == shownUnchanged {
+					verdict = shownUnknown
+				}
+			}
+		}
+		if verdict == shownSeen || !time.Now().Before(deadline) {
 			break
 		}
 		if err := sleepCtx(ctx, 150*time.Millisecond); err != nil {
@@ -169,7 +332,7 @@ func (d *Device) checkUnread(ctx context.Context, text string, before *shownText
 	}
 	// A keyboard extension may briefly be in front. If the original app
 	// never came back, a note alone would allow the keys fallback or Return.
-	if lastPID != before.pid {
+	if lastPID != pid {
 		return "", errOtherApp
 	}
 	switch verdict {
@@ -178,14 +341,36 @@ func (d *Device) checkUnread(ctx context.Context, text string, before *shownText
 		return "", nil
 	case shownUnchanged:
 		st.Checked = "unchanged"
-		app := "the app"
-		if a, ok := d.foregroundApp(ctx); ok && a.Name != "" {
-			app = a.Name
-		}
-		return "", notTakenError(method, app)
+		return "", notTakenError(method, d.frontName(ctx))
+	}
+	if !changed {
+		return "", d.unreadError(ctx, method, st)
 	}
 	return unread, nil
 }
+
+// unreadError is errUnread, with what to do about iOS's Allow Paste prompt
+// (pasteAdvice) when the text was pasted and the field never showed a change:
+// the prompt may be up (seen in GitHub issue #487). Callers hold inputMu.
+func (d *Device) unreadError(ctx context.Context, method string, st *TypeStats) error {
+	if method != "paste" || st.Confirmed {
+		return errUnread
+	}
+	return fmt.Errorf("%w. %s", errUnread, pasteAdvice(d.frontName(ctx)))
+}
+
+// frontName names the app in front for an error, "the app" when unknown.
+func (d *Device) frontName(ctx context.Context) string {
+	if a, ok := d.foregroundApp(ctx); ok && a.Name != "" {
+		return a.Name
+	}
+	return "the app"
+}
+
+// errUnread is checkUnread's error when nothing tells whether the text went
+// in: the field could not be read back, and what the app shows could not be
+// compared.
+var errUnread = errors.New("type: Pinky could not read the field back, and nothing else it could read tells whether the text went in: look at the screen, and type again only if the text is not in the field")
 
 // errOtherApp is checkUnread's error when the last walk was of another
 // process than the one before typing. That one may have been a keyboard
@@ -203,7 +388,13 @@ func notTakenError(method, app string) error {
 	if method != "paste" {
 		return fmt.Errorf("%w: look at the screen, and if the text is not there, tap the field until it shows a cursor or the keyboard, then type again", errNotTaken)
 	}
-	return fmt.Errorf("%w. Pinky types by pasting, and %s reads pasted text itself, so iOS may be asking the person to Allow Paste, which Pinky cannot see on the screen; unanswered, nothing is pasted. Call phone_handoff and ask the person to tap Don't Allow if the prompt is showing (Pinky has put their own clipboard back, so Allow Paste would paste that), and to set Settings › %s › Paste from Other Apps to Allow; then type again. If no such prompt came up, tap the field until it shows a cursor or the keyboard, then type again", errNotTaken, app, app)
+	return fmt.Errorf("%w. %s. If no such prompt came up, tap the field until it shows a cursor or the keyboard, then type again", errNotTaken, pasteAdvice(app))
+}
+
+// pasteAdvice tells an agent of iOS's Allow Paste prompt, which app may have
+// up after a paste, and where the person turns it off.
+func pasteAdvice(app string) string {
+	return fmt.Sprintf("Pinky types by pasting, and if %s reads pasted text itself, iOS may be asking the person to Allow Paste, which Pinky cannot see on the screen; unanswered, nothing is pasted. Call phone_handoff and ask the person to tap Don't Allow if the prompt is showing (Pinky has put their own clipboard back, so Allow Paste would paste that), and to set Settings › %s › Paste from Other Apps to Allow; then type again", app, app)
 }
 
 // An app whose own text boxes never report focus (GitHub issue #449,

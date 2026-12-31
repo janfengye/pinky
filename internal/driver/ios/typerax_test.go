@@ -25,6 +25,13 @@ type hungFieldPhone struct {
 
 	mu        sync.Mutex
 	hang      bool   // value reads get no answer
+	okReads   int    // how many do before that
+	takes     string // what Command-V puts into the field
+	news      bool   // another text appears in the app after Command-V
+	button    bool   // the field is a Flutter one: a button by its type, a text field by its role
+	labels    bool   // its text is its label, once it has any
+	anew      bool   // the app builds it anew once it has text, as another element
+	noneOnce  bool   // after a read without an answer, nothing has focus for one read
 	nothing   bool   // nothing has focus
 	value     string // the field's text
 	selected  bool   // Command-A selected it
@@ -76,6 +83,9 @@ func (p *hungFieldPhone) answer(session int, r axpRequest) (*axpResponse, error)
 	defer p.mu.Unlock()
 	ok := func(v any) (*axpResponse, error) { return &axpResponse{RequestType: r.Type, Result: v}, nil }
 	app, field, value := hungApp, hungField, p.value
+	if p.anew && value != "" {
+		field = &axpObject{PID: hungField.PID, ID: 7}
+	}
 	pasted := p.afterPaste != nil && p.pasted
 	if pasted {
 		pid, v := p.afterPaste(p.walks)
@@ -90,23 +100,39 @@ func (p *hungFieldPhone) answer(session int, r axpRequest) (*axpResponse, error)
 	case r.Type == axpReqFrontmostApp:
 		return ok(app)
 	case r.Type == axpReqAttribute && r.Attribute == axpAttrFocusedElement:
-		if p.nothing {
+		if p.nothing || p.noneOnce && session > 0 {
+			p.noneOnce = false
 			return ok(nil)
 		}
 		return ok(field)
 	case r.Type == axpReqAttribute && r.Attribute == axpAttrValue:
 		p.valueAsks[session]++
-		if p.hang {
+		if p.hang && p.okReads == 0 {
 			return nil, errRAXTimeout
 		}
+		p.okReads--
 		return ok(value)
 	case r.Type == axpReqAttributes && r.Object.ID == app.ID:
-		return ok(axpDict{axpAttrChildren: []any{field}})
+		kids := []any{field}
+		if p.news && p.pasted {
+			kids = append(kids, &axpObject{PID: app.PID, ID: 3})
+		}
+		return ok(axpDict{axpAttrChildren: kids})
+	case r.Type == axpReqAttributes && r.Object.ID == 3:
+		return ok(axpDict{axpAttrLabel: "Five new results", axpAttrIsElement: true})
 	case r.Type == axpReqAttributes && r.Object.ID == field.ID:
 		if pasted {
 			p.walks++
 		}
-		return ok(axpDict{axpAttrLabel: "Search doctors", axpAttrValue: value, axpAttrIsElement: true})
+		ad := axpDict{axpAttrLabel: "Search doctors", axpAttrValue: value, axpAttrIsElement: true}
+		if p.button {
+			ad[axpAttrAutomationType], ad[axpAttrRole] = uint64(xcButton), uint64(axpRoleTextField)
+			ad[axpAttrTraits], ad[axpAttrFrame] = uint64(traitButton), axpRect{X: 20, Y: 100, W: 300, H: 40}
+		}
+		if p.labels && value != "" {
+			ad[axpAttrLabel], ad[axpAttrValue] = value, ""
+		}
+		return ok(ad)
 	}
 	return nil, fmt.Errorf("test: no answer to request %d, attribute %d", r.Type, r.Attribute)
 }
@@ -122,6 +148,7 @@ func (p *hungFieldPhone) press(strokes []keyStroke) error {
 			p.selected = true
 		case s.mod == keyLeftGUI && s.usage == keyV:
 			p.pasted = true
+			p.value += p.takes
 		case s.mod == keyLeftGUI:
 			// Ignore other shortcuts.
 		case s.usage == keyBackspace:
@@ -159,6 +186,13 @@ func (p *hungFieldPhone) typeHere(t *testing.T, text string, opt driver.TypeOpti
 	d.inputMu.Lock()
 	tc := &typeCall{}
 	d.typing = tc
+	if p.button { // as attachKeyboard reads it
+		snap, err := deviceFocusIO{d: d, rax: d.rax}.focused(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tc.snap = snap
+	}
 	clear := func() error {
 		if opt.Append {
 			return nil
@@ -166,12 +200,9 @@ func (p *hungFieldPhone) typeHere(t *testing.T, text string, opt driver.TypeOpti
 		return d.pressKeys(ctx, []keyStroke{{usage: keyA, mod: keyLeftGUI}, {usage: keyBackspace}})
 	}
 	paste := func() error {
-		field, before := d.focusedValue(ctx)
-		if err := d.pressKeys(ctx, []keyStroke{{usage: keyV, mod: keyLeftGUI}}); err != nil {
-			return err
-		}
-		st.Confirmed, _ = d.waitValueChange(ctx, field, before)
-		return nil
+		field, before := d.beforePaste(ctx)
+		_, err := d.pasteKey(ctx, field, before, &st)
+		return err
 	}
 	note, err := d.typeInto(ctx, text, opt, nil, nil, clear, paste, &st)
 	st.Value, st.Redials = tc.valueStat(), tc.redials

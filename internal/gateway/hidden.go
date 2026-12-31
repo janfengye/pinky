@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -56,10 +57,16 @@ var errHiddenShot = errors.New("a blocked app's card is on the screen, and Pinky
 
 // hideHints are what hideParts knows of the blocked apps.
 type hideHints struct {
-	// system is set on the screens of the system UI and launchers and on
-	// the lock screen, where cards in recent apps and widgets are looked
-	// for.
+	// system is set on the screens of the system UI and launchers, over an
+	// app too (screen.Screen.SystemInFront), and on the lock screen, where
+	// cards in recent apps and widgets are looked for.
 	system bool
+	// list is set where a phone may list its notifications without saying
+	// that they are any: on the lock screen, in the list of notifications
+	// (screen.Screen.NotificationList), and with something of the system's
+	// in front of an app. A blocked app's is hidden there whatever
+	// its size, as elements placed by their text have a line's or none.
+	list bool
 	// blockedName reports whether a display name is a blocked app's.
 	blockedName func(name string) bool
 	// blockedApp reports whether an app id is a blocked app's; it may be
@@ -123,6 +130,25 @@ func hideParts(s *screen.Screen, h hideHints) int {
 			}
 			parts = append(parts, part{kind: partCard, r: e.Bounds, idx: i, label: e.Label, path: e.Path, id: e.ID})
 		}
+		if h.list {
+			// Too small to be a whole one: where it ends is not known, so
+			// it gets no place, which withholds screenshots. A name alone
+			// is no notification. One in a blocked card goes with that;
+			// any other element around it, such as the list's, says nothing.
+			taken := rows[:len(rows):len(rows)]
+			for _, p := range parts[len(rows):] {
+				if partBlocked(els, p, h) {
+					taken = append(taken, p)
+				}
+			}
+			for i, e := range els {
+				if e.Source == screen.SourceOCR || e.Label == "" || e.Hidden || e.Bounds.W*e.Bounds.H >= minArea || insideAny(taken, e.Bounds) ||
+					isRowID(e.ID) || len(firstParts(e.Label)) == 0 {
+					continue
+				}
+				parts = append(parts, part{kind: partCard, idx: i, label: e.Label, path: e.Path, id: e.ID})
+			}
+		}
 	}
 
 	var blocked []part
@@ -150,8 +176,10 @@ func hideParts(s *screen.Screen, h hideHints) int {
 	at := map[int][]screen.Element{} // hidden elements, by the index they take
 	for _, p := range outer {
 		first := -1
+		unplaced := h.list && p.r.Empty()
 		for i, e := range els {
-			if i == p.idx || (!e.Bounds.Empty() && mostlyInside(e.Bounds, p.r)) {
+			// The text read from the picture may be of one without a place.
+			if i == p.idx || unplaced && e.Source == screen.SourceOCR || (!e.Bounds.Empty() && mostlyInside(e.Bounds, p.r)) {
 				drop[i] = true
 				if first < 0 {
 					first = i
@@ -203,7 +231,7 @@ func partBlocked(els []screen.Element, p part, h hideHints) bool {
 	if app, _ := screen.NotificationApp(p.id); app != "" && h.blockedApp != nil && h.blockedApp(app) {
 		return true
 	}
-	names := []string{p.label, firstPart(p.label)}
+	names := append([]string{p.label}, firstParts(p.label)...)
 	var text []string
 	if p.kind == partNotification {
 		text = append(text, p.label)
@@ -222,8 +250,11 @@ func partBlocked(els []screen.Element, p part, h hideHints) bool {
 			return true
 		}
 	}
-	if p.kind != partNotification || len(h.texts) == 0 {
+	if p.kind != partNotification && !h.list || len(h.texts) == 0 {
 		return false
+	}
+	if p.kind == partCard {
+		return cardSays(p.label, h.texts)
 	}
 	all := normText(strings.Join(text, " "))
 	for _, t := range h.texts {
@@ -289,9 +320,10 @@ func inRowPath(path string) bool {
 }
 
 // inRecents reports whether an element's id or ancestry says it is part of
-// recent apps. A taskbar's icons are not.
+// recent apps. A taskbar's icons are not, nor are those of the apps used
+// last in an iPad's Dock ("Recent icon list view").
 func inRecents(e screen.Element) bool {
-	s := strings.ToLower(e.ID + " " + e.Path)
+	s := strings.ReplaceAll(strings.ToLower(e.ID+" "+e.Path), "recent icon list view", "")
 	for _, w := range []string{"task_view", "taskview", "task_thumbnail", "recent", "overview", "snapshot", "switcher"} {
 		if strings.Contains(s, w) {
 			return true
@@ -300,21 +332,67 @@ func inRecents(e screen.Element) bool {
 	return false
 }
 
-// firstPart is what a merged label says first: the app's name in a
-// notification row's header or an iPhone's notification.
-// The companion app joins a row's texts with ", ", uiautomator's merging
-// with " · ", and an iPhone with ", ".
-func firstPart(label string) string {
-	end := -1
-	for _, sep := range []string{",", " · ", "，"} {
-		if i := strings.Index(label, sep); i >= 0 && (end < 0 || i < end) {
-			end = i
+// partMarks are what a merged label has between its parts: the companion app
+// joins a row's texts with ", ", uiautomator's merging with " · ", and an
+// iPhone with ", " or its language's own mark.
+var partMarks = []string{",", " · ", "，", "、", "،", "\n"}
+
+// firstParts are what a merged label may say first, the app's name in a
+// notification row's header or an iPhone's notification: the text before
+// each of its marks, shortest first, as a name may hold one itself
+// ("Foo, Inc"). None when the label has no mark.
+func firstParts(label string) []string {
+	const most = 6 // no name holds more
+	var out []string
+	for i := range label {
+		for _, m := range partMarks {
+			if !strings.HasPrefix(label[i:], m) {
+				continue
+			}
+			if t := strings.TrimSpace(label[:i]); t != "" {
+				out = append(out, t)
+			}
+			break
+		}
+		if len(out) == most {
+			break
 		}
 	}
-	if end < 0 {
-		return ""
+	return out
+}
+
+// cardSays reports whether a card's label holds one of a blocked app's
+// notification texts: a long one anywhere, and one that holds a mark itself
+// ("Hi, Sam"), which no part of the label can be; another short one ("到账")
+// only as a whole part, as other apps' notifications may say it too.
+func cardSays(label string, texts []string) bool {
+	all := normText(label)
+	var parts []string
+	for _, t := range texts {
+		short := 10
+		if wideText(t) {
+			short = 6
+		}
+		if utf8.RuneCountInString(t) >= short || slices.ContainsFunc(partMarks, func(m string) bool { return strings.Contains(t, m) }) {
+			if strings.Contains(all, t) {
+				return true
+			}
+			continue
+		}
+		if parts == nil {
+			rest := label
+			for _, m := range partMarks {
+				rest = strings.ReplaceAll(rest, m, "\n")
+			}
+			for _, p := range strings.Split(rest, "\n") {
+				parts = append(parts, normText(p))
+			}
+		}
+		if slices.Contains(parts, t) {
+			return true
+		}
 	}
-	return strings.TrimSpace(label[:end])
+	return false
 }
 
 func insideAny(parts []part, r screen.Rect) bool {
@@ -361,17 +439,18 @@ const (
 func normText(s string) string {
 	s = strings.Join(strings.Fields(strings.ToLower(s)), " ")
 	n := utf8.RuneCountInString(s)
-	wide := false
-	for _, r := range s {
-		if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) {
-			wide = true
-			break
-		}
-	}
-	if n < minNoteText && !(wide && n >= minNoteWide) {
+	if n < minNoteText && !(wideText(s) && n >= minNoteWide) {
 		return ""
 	}
 	return s
+}
+
+// wideText reports whether a text has Chinese, Japanese or Korean letters,
+// a few of which say as much as a word.
+func wideText(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
+	})
 }
 
 // noteTexts are the texts of a notification to look for in rows.
@@ -610,8 +689,12 @@ func (g *Gateway) hideBlocked(ctx context.Context, d *device, dev driver.Device,
 			break
 		}
 	}
-	system := s.Locked || g.policy.IsSystem(s.App)
-	if !notes && !rows && !(system && mayHideCard(s)) {
+	// Over an app an iPhone's driver names the app beneath: SystemInFront
+	// says that the elements are the system's (Notification Center).
+	// NotificationList says so where the driver knows it for the list.
+	list := s.Locked || s.SystemInFront || s.NoPicture()
+	system := list || g.policy.IsSystem(s.App)
+	if !notes && !rows && !list && !(system && mayHideCard(s)) {
 		return nil
 	}
 	hs := g.hideStateOf(d)
@@ -621,12 +704,14 @@ func (g *Gateway) hideBlocked(ctx context.Context, d *device, dev driver.Device,
 			hs.remember(eventTexts(ev.Text))
 		}
 	}
-	h := hideHints{system: system, blockedName: blockedName, blockedApp: func(id string) bool {
+	h := hideHints{system: system, list: list, blockedName: blockedName, blockedApp: func(id string) bool {
 		_, b := g.policy.Blocked(screen.App{ID: id, Name: name(id)})
 		return b
 	}}
-	if rows {
+	if rows || list {
 		h.texts = hs.seenTexts()
+	}
+	if rows {
 		for _, n := range hs.notifications(ctx, dev) {
 			if _, b := g.policy.Blocked(screen.App{ID: n.App, Name: name(n.App)}); b {
 				h.texts = append(h.texts, noteTexts(n.Texts...)...)

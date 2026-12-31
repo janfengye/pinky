@@ -7,7 +7,9 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -184,17 +186,85 @@ func TestHideRecentsNameWithoutCard(t *testing.T) {
 	}
 }
 
-func TestFirstPart(t *testing.T) {
-	cases := map[string]string{
-		"Shell, •, now, Card statement ready, Your balance is 1,234.56":    "Shell",
-		"Shell · • · now · Alerted · Your balance is 1,234.56, due 12 Nov": "Shell",
-		"招商银行，交易提醒":                                                        "招商银行",
-		"Settings":                                                         "",
-		"Chase, 2m ago, Payment received":                                  "Chase",
+// The icons of the apps used last in an iPad's Dock are no cards: a blocked
+// app's stays, and the home screen may be pictured.
+func TestDockIsNotRecents(t *testing.T) {
+	icon := screen.Rect{X: 1302, Y: 2232, W: 136, H: 134}
+	s := &screen.Screen{Width: 1668, Height: 2420, App: screen.App{ID: "com.apple.springboard", Name: "Home Screen"}, Elements: []screen.Element{
+		{Role: screen.RoleButton, Label: "Northbank", Source: screen.SourceTree, Bounds: icon, Path: "app:/t4/t1/t1/Multitasking Dock/Recent icon list view"},
+	}}
+	if n := hideParts(s, hideHints{system: true, blockedName: blockNames("Northbank")}); n != 0 {
+		t.Fatalf("hid %d:\n%s", n, labels(s))
+	}
+	if _, _, err := coverHidden(image.NewRGBA(image.Rect(0, 0, 834, 1210)), s); err != nil {
+		t.Fatal(err)
+	}
+	// A card of recent apps too small to be placed is hidden as before.
+	s.Elements[0].Path = "app:/recents_view"
+	if n := hideParts(s, hideHints{system: true, blockedName: blockNames("Northbank")}); n != 1 {
+		t.Fatalf("a name in recent apps: hid %d", n)
+	}
+}
+
+func TestFirstParts(t *testing.T) {
+	cases := map[string][]string{
+		"Shell, •, now, Card statement ready": {"Shell", "Shell, •", "Shell, •, now"},
+		"Shell · • · now, due 12 Nov":         {"Shell", "Shell · •", "Shell · • · now"},
+		"招商银行，交易提醒":                           {"招商银行"},
+		"Settings":                            nil,
+		"甲、乙, now":                            {"甲", "甲、乙"},
+		"a,b,c,d,e,f,g,h":                     {"a", "a,b", "a,b,c", "a,b,c,d", "a,b,c,d,e", "a,b,c,d,e,f"},
+		", now":                               nil,
 	}
 	for in, want := range cases {
-		if got := firstPart(in); got != want {
-			t.Errorf("firstPart(%q) = %q, want %q", in, got, want)
+		if got := firstParts(in); !slices.Equal(got, want) {
+			t.Errorf("firstParts(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A short text counts only as a whole part of a card.
+func TestCardSays(t *testing.T) {
+	for _, c := range []struct {
+		label, text string
+		want        bool
+	}{
+		{"3 条通知, 到账, 现在", "到账", true},
+		{"Chatter, 现在, Sam, 工资到账了吗", "到账", false},
+		{"Calendar, 明天, 给妈妈打电话", "妈妈", false},
+		{"2 notifications, Payment, now", "Payment", true},
+		{"Chatter, now, Payment received?", "Payment", false},
+		{"2 notifications: Card charged, €12.00 at Café Lumen", "Card charged, €12.00", true},
+		{"3 notifications, Hi, Sam", "Hi, Sam", true},
+		{"3 notifications, Hi, Kim", "Hi, Sam", false},
+		{"3 条通知，到账，5 元", "到账，5 元", true},
+		{"3 notifications, A · B", "A · B", true},
+	} {
+		if got := cardSays(c.label, noteTexts(c.text)); got != c.want {
+			t.Errorf("%q says %q: %v, want %v", c.label, c.text, got, c.want)
+		}
+	}
+}
+
+// A small notification is found inside a large element that is no blocked
+// app's, and goes with one that is.
+func TestHideSmallNotificationInAList(t *testing.T) {
+	for _, c := range []struct {
+		around string
+		at     screen.Rect
+		placed bool
+	}{
+		{"Notification Center", screen.Rect{X: 0, Y: 100, W: 1170, H: 2200}, false},
+		{"Northbank, 2 notifications", screen.Rect{X: 30, Y: 600, W: 1110, H: 230}, true},
+	} {
+		s := &screen.Screen{Width: 1170, Height: 2532, Elements: []screen.Element{
+			{Role: screen.RoleOther, Label: c.around, Source: screen.SourceTree, Bounds: c.at},
+			{Role: screen.RoleButton, Label: "Northbank, now, Card charged", Source: screen.SourceTree, Bounds: screen.Rect{X: 60, Y: 620, W: 420, H: 44}},
+		}}
+		hideParts(s, hideHints{system: true, list: true, blockedName: blockNames("Northbank")})
+		h := hiddenOf(s)
+		if len(h) != 1 || h[0].Bounds.Empty() == c.placed || strings.Contains(labels(s), "charged") {
+			t.Errorf("in %q:\n%s", c.around, labels(s))
 		}
 	}
 }
@@ -386,6 +456,98 @@ func TestHideNotificationCellOnSpringBoard(t *testing.T) {
 	}
 	if text := labels(s); strings.Contains(text, "Café") || !strings.Contains(text, "Saturday?") || !strings.Contains(text, `button "Northbank"`) {
 		t.Fatalf("wrong elements hidden (the home screen's icon stays):\n%s", text)
+	}
+}
+
+// On the lock screen and over an app, a blocked app's notification is hidden
+// whatever its size: placed by its text it has a line's place, or none.
+// Then it is hidden without a place, no picture is given, and the text read
+// from the picture goes too. A name alone, as an icon's, stays, and so does
+// everything of that size on the home screen.
+func TestHideNotificationWithoutItsSize(t *testing.T) {
+	small := screen.Rect{X: 60, Y: 620, W: 420, H: 44}
+	for _, c := range []struct {
+		name  string
+		label string
+		at    screen.Rect
+		h     hideHints
+		want  int
+	}{
+		{"a line's place", "Northbank, now, Card charged, €12.00", small, hideHints{list: true}, 1},
+		{"no place", "Northbank, now, Card charged, €12.00", screen.Rect{}, hideHints{list: true}, 1},
+		{"a Japanese comma", "Northbank、今、Card charged €12.00", small, hideHints{list: true}, 1},
+		{"an Arabic comma", "Northbank، Card charged €12.00", small, hideHints{list: true}, 1},
+		{"lines", "Northbank\nCard charged €12.00", small, hideHints{list: true}, 1},
+		{"by what it says", "3 notifications, Card charged, €12.00", small, hideHints{list: true, texts: noteTexts("Card charged, €12.00")}, 1},
+		{"by what it says, whole", "3 notifications, Card charged, €12.00", screen.Rect{X: 30, Y: 600, W: 1110, H: 230}, hideHints{list: true, texts: noteTexts("Card charged, €12.00")}, 1},
+		{"a name with a mark", "Foo, Inc, now, Card charged, €12.00", small, hideHints{list: true}, 1},
+		{"a name alone", "Northbank", small, hideHints{list: true}, 0},
+		{"another app's", "Chatter, now, Sam", small, hideHints{list: true}, 0},
+		{"the home screen", "Northbank, 1 new item", small, hideHints{}, 0},
+	} {
+		s := &screen.Screen{Width: 1170, Height: 2532, Elements: []screen.Element{
+			{Role: screen.RoleButton, Label: c.label, Source: screen.SourceTree, Bounds: c.at},
+			{Role: screen.RoleText, Label: "Card charged", Source: screen.SourceOCR, Bounds: screen.Rect{X: 60, Y: 670, W: 300, H: 44}},
+			{Role: screen.RoleText, Label: "Tuesday", Source: screen.SourceTree, Bounds: screen.Rect{X: 60, Y: 200, W: 300, H: 60}},
+		}}
+		c.h.system, c.h.blockedName = true, blockNames("Northbank", "Foo, Inc")
+		if n := hideParts(s, c.h); n != c.want {
+			t.Errorf("%s: hid %d, want %d:\n%s", c.name, n, c.want, labels(s))
+			continue
+		}
+		text := labels(s)
+		if !strings.Contains(text, "Tuesday") {
+			t.Errorf("%s: another element is gone:\n%s", c.name, text)
+		}
+		if c.want == 0 {
+			continue
+		}
+		if strings.Contains(text, "charged") && c.name != "by what it says, whole" {
+			t.Errorf("%s: its text stays:\n%s", c.name, text)
+		}
+		_, _, err := coverHidden(image.NewRGBA(image.Rect(0, 0, 390, 844)), s)
+		if whole := c.at.H > 100; errors.Is(err, errHiddenShot) == whole {
+			t.Errorf("%s: picture: %v", c.name, err)
+		}
+	}
+}
+
+// With something of the system's in front of an app, whose name the read
+// has, a blocked app's cell is hidden and covered as on a system screen; on
+// the app's own screen a row that starts with such a name stays.
+func TestHideNotificationCellOverAnApp(t *testing.T) {
+	var over atomic.Bool
+	g, hd := newHookGateway(t)
+	hd.setObserve(func(sc *screen.Screen) {
+		sc.SystemInFront = over.Load()
+		sc.Elements = []screen.Element{
+			{Role: screen.RoleButton, Label: "Google Wallet, now, Card charged, €12.00 at Café Lumen", Source: screen.SourceTree, Bounds: screen.Rect{X: 30, Y: 600, W: 1000, H: 230}},
+			{Role: screen.RoleButton, Label: "Chatter, now, Sam, Saturday?", Source: screen.SourceTree, Bounds: screen.Rect{X: 30, Y: 850, W: 1000, H: 230}},
+		}
+	})
+	ctx := context.Background()
+	s, _ := connect(t, g, "Order lunch")
+	if res := s.Act(ctx, Call{}, Action{Tool: "launch", App: "Dinely"}); res.IsError() {
+		t.Fatalf("launch: %+v", res)
+	}
+	if res := s.Observe(ctx, ObserveRequest{}); !strings.Contains(res.Screen.Render(), "Café") {
+		t.Fatalf("the app's own row is hidden:\n%s", res.Screen.Render())
+	}
+	over.Store(true)
+	res := s.Observe(ctx, ObserveRequest{Screenshot: true})
+	text := res.Screen.Render()
+	if !strings.Contains(text, "Dinely") || strings.Contains(text, "Café") || !strings.Contains(text, "Hidden by Pinky") || !strings.Contains(text, "Saturday?") {
+		t.Fatalf("as the agent reads it:\n%s", text)
+	}
+	if res.Screenshot == nil {
+		t.Fatalf("no screenshot: %s", res.Message)
+	}
+	b := res.Screenshot.Bounds()
+	at := func(y int) bool {
+		return covered(res.Screenshot.At(530*b.Dx()/res.Screen.Width, y*b.Dy()/res.Screen.Height))
+	}
+	if !at(715) || at(965) {
+		t.Fatal("the blocked cell is not covered, or the other one is")
 	}
 }
 
