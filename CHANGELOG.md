@@ -2,6 +2,19 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2026.1231.4 (2026-12-31)
+
+- New canvases show several phones side by side, each live and ready to use with your mouse and keyboard. Choose New canvas in the sidebar, then add phones with Add to canvas or by dragging them from the sidebar. You can move and resize each phone, zoom the canvas, and let Arrange line them up; each canvas remembers its layout. Thanks to @liuzhiquann.
+
+## 2026.1231.3 (2026-12-31)
+
+- Allow passwords on virtual phones in Settings › Safety now covers the virtual iPhones that vphone runs, so agents can sign in to test accounts there without asking you each time. Their own passcode is still never typed. Thanks to @ljh740.
+- With Allow passwords on phones on, Pinky now refuses to type into the iPhone's own passcode prompt over an app in any language. Before, it recognized the prompt by its words in English, Chinese and Japanese only, and could ask you instead.
+
+## 2026.1231.2 (2026-12-31)
+
+- When you edit a scheduled task while it runs, the notification about its result now names the task and phone that actually ran, not the edited ones. Thanks to @HanjingLaura.
+
 ## 2026.1231.1 (2026-12-31)
 
 - Leaving an iPhone's page or its own window open in Pinky no longer keeps its camera and microphone from working. When no task runs and nobody has used the iPhone in Pinky for a minute, the picture pauses until you move the pointer onto it, and the iPhone can lock by itself again.
