@@ -294,7 +294,9 @@ func (d *Device) companionOnLocked(ctx context.Context) error {
 // newCompanion returns a client for the build of the companion this Pinky
 // carries.
 func (d *Device) newCompanion() *companion.Client {
-	return companion.NewFor(d.companionRunner(), companionApp())
+	c := companion.NewFor(d.companionRunner(), companionApp())
+	c.OnSlow = d.companionSlow
+	return c
 }
 
 // companionRunner runs the companion's adb commands.
@@ -1122,16 +1124,29 @@ func refusedText(err error) bool {
 // companion could not submit. It returns done=false, with the companion's
 // refusal, when the caller should type another way. An app with
 // FeatureSetTextFallback reads the field back: text that reads otherwise
-// is an error, and is not submitted.
-func (d *Device) typeCompanion(ctx context.Context, c *companion.Client, text string, append, submit bool, display int, tap func() (screen.Point, bool), enter func() error) (done bool, refused, err error) {
+// is an error, and is not submitted. A field that j does not allow
+// (JudgedTarget) is an error too, and gets nothing.
+func (d *Device) typeCompanion(ctx context.Context, c *companion.Client, text string, append, submit bool, display int, j *driver.TypeJudged, look *driver.FocusLook, tap func() (screen.Point, bool), enter func() error) (done bool, refused, err error) {
 	o := companion.SetTextOptions{Append: append, Submit: submit, Display: display}
-	res, err := c.SetText(ctx, companion.Target{}, text, o)
+	set := func(at *screen.Point) (*companion.SetTextResult, error) {
+		to, guard, err := c.JudgedTarget(ctx, display, j, look, at)
+		d.logGuard(guard)
+		if err != nil {
+			return nil, err
+		}
+		return c.SetText(ctx, to, text, o)
+	}
+	res, err := set(nil)
 	if refusedText(err) {
 		if p, ok := tap(); ok {
-			res, err = c.SetText(ctx, companion.Target{Point: &p}, text, o)
+			*look = driver.FocusLook{} // nothing went in yet
+			res, err = set(&p)
 		}
 	}
+	var taken *driver.FocusTakenError
 	switch {
+	case errors.As(err, &taken):
+		return true, nil, err
 	case err == nil:
 		if res.Method != "" && res.Method != companion.MethodSetText {
 			d.cfg.logf("android: %s: the companion wrote the text by %s", d.info.ID, res.Method)

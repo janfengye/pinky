@@ -336,14 +336,29 @@ func (d *Device) Swipe(ctx context.Context, from, to screen.Point, dur time.Dura
 // Type writes text into the focused field with set_text: any script, no
 // clipboard and no keyboard.
 func (d *Device) Type(ctx context.Context, text string, opt driver.TypeOptions) error {
-	r, err := d.c.SetText(ctx, companion.Target{}, text, companion.SetTextOptions{Append: opt.Append, Submit: opt.Submit})
+	look := &driver.FocusLook{}
+	to, _, err := d.c.JudgedTarget(ctx, 0, opt.Judged, look, nil)
+	if err != nil {
+		return err
+	}
+	r, err := d.c.SetText(ctx, to, text, companion.SetTextOptions{Append: opt.Append, Submit: opt.Submit})
 	if err != nil {
 		return d.wrap(err)
 	}
 	if opt.Submit && !r.Submitted {
+		if err := enterTarget(ctx, d.c, 0, text, opt, look); err != nil {
+			return err
+		}
 		return d.Key(ctx, driver.KeyEnter)
 	}
 	return nil
+}
+
+// enterTarget checks the focus again before Enter, once text is in the field
+// or, for none, the field was emptied.
+func enterTarget(ctx context.Context, c *companion.Client, display int, text string, opt driver.TypeOptions, look *driver.FocusLook) error {
+	_, _, err := c.JudgedTarget(ctx, display, opt.Judged, look, nil)
+	return driver.BeforeEnter(err, text, opt)
 }
 
 // Key presses back, home, recents or the keyboard's action key (enter).

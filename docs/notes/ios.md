@@ -1945,7 +1945,7 @@ The phone sends frames for 7–9 s after each change, so while an agent works th
 - `held`: the pictures each compared with the one before for `pictureQuiet`, none changed, and this one drifted from none;
 - `unknown` otherwise. A frame the grader did not see, a picture with none before it to compare with, and a step of more than `pictureStep` (100 ms) in the phone's time from one frame to the next start the run over, as what the screen did meanwhile is unknown.
 
-The grader skips to the next key frame, which it asks for, when the decoder refuses a frame or a frame finds the queue full. It turns itself off, and logs why, without FFmpeg or a hardware decoder, when it cannot read a picture, the third time the queue is full, or when its pictures take more than `pictureBudget` (8 ms) on average, decoding included. It stays off until the agent's work ends or the stream starts again, and meanwhile the sizes decide alone, as they do for every frame whose picture is unknown. `TestDeviceSettleTrace` traces each verdict (`pic`, with its measures and how long after its frame it came) and why each wait ended (`settled`).
+The grader skips to the next key frame, which it asks for, when the decoder refuses a frame or a frame finds the queue full. It turns itself off, and logs why, without FFmpeg or a hardware decoder, or when it cannot read a picture; it then stays off until the agent's work ends or the stream starts again. It pauses, for 15 s and twice as long each time up to 4 min (`gradePause`), the third time the queue is full, or when its pictures take more than `pictureBudget` (12 ms) on average, decoding included, for `pictureSlow` (120) of them in a row. Until 2026-12-31 one moment above 8 ms turned it off for the rest of the work, which on an M1 Pro happened in 41 of 43 tasks (GitHub issue #488; the usual time there is not known). Meanwhile the sizes decide alone, as they do for every frame whose picture is unknown. `TestDeviceSettleTrace` traces each verdict (`pic`, with its measures and how long after its frame it came) and why each wait ended (`settled`).
 
 ### Ending a wait
 
@@ -2198,3 +2198,46 @@ Ordinary apps were read on an iPhone 17 and an iPad Pro 11-inch (M5), on 26.5 an
 When the cards do not tell, `pinky.log` says so once a minute for a phone (`noteUnclear`): the iOS version, the number of cards, their frames against their window's, and whether icons, an alert or banners were there. It names no app and holds no label. iOS 17 was not measured.
 
 Not checked: a real iPhone or iPad, iOS 17, Split View and Slide Over with a notification, languages other than English.
+
+## A field that takes the focus late (GitHub issue #490, 2027-01-01)
+
+Reported on an iPhone 17 Pro Max, iOS 27.2.1, Pinky 2026.1230.1: in a `phone_batch`, a tap by `x`,`y` opened an Apple Account prompt, and the `phone_type` after it, 1.1 s later and without `ref`, was judged by the read before the prompt had its field. The text went into the prompt's secure field and the call said `settled`. Found by the report and by reading the code; not reproduced on a phone.
+
+**What Pinky does now** (`typeguard.go`, `driver.TypeOptions.Judged`, `driver.FocusTakenError`, both additive). The gateway tells the driver what it judged: the app in front, the read's `CapturedAt`, the field, and whether the text was allowed as a credential. The driver looks at the focus again and sends no more keys when
+
+- the focused element is secure (`raxElement.secure`) and the text was no credential;
+- it is secure and the text was allowed, but another app is in front, or its identifier, name or placeholder is another than the judged field's (`judgedField`; its place, when those do not tell it from another field of that read);
+- it is an ordinary field and another app is in front.
+
+The app in front is compared, by its process on the read that was judged (`noteReadFront`, the last 16 reads) and else by its bundle id, never the field's process (a process is another app's only when the phone's lists say so, or say it is no app: with a list that did not come, or a judged read without an app id, an ordinary field is typed into, and a secure one is still refused): a web page's field is WebKit's. What the person types on the mirror, and `iosctl`, send no `Judged` and are not checked.
+
+| When | Requests added (5 to 60 ms each, about 10 when the phone is idle) |
+| --- | --- |
+| Before the clear | none: `keepFocus` has just read the focused element whole |
+| Right before Command-V | 1, the element's traits. The field's value is read after the pasteboard's SET now, not before it, so the other reads are as late |
+| Before the keyboard probes, and before the clear and the keys (also the keys fallback) | 3 each |
+| Before Return | 3 |
+| Before taking off a smart space | 3 |
+
+An app may reuse its one text field as a secure one, so a read from earlier in the call does not do for the later looks.
+
+**When the focus is not told** (nothing has it, or a request for it fails) and the text was not judged as a credential, `Type` walks the app in front once more, right before the first key (`lookSecure`), and stops when that shows a secure field the judged read did not have (`driver.TypeJudged.NewSecure`: by identifier, name and placeholder; with another app in front every one is new). Always a walk made then: not the read that ended a `phone_batch` step, a pushed tree, or the walk `lookUnfocused` begins with. It is made again in the call only when the focus was known since and is gone (`driver.FocusLook`). The judged read's own tree tells the known fields, those under the on-screen keyboard too, which Pinky's keyboard uncovers. Cost: up to about a second (10 ms an element), 3 s at most (`unfocusedWalk`), and up to 8 s more when a broken session has to be connected again; only for apps that do not report the focus. A walk that fails, or is cut short without showing one, stops nothing. When a field had the focus earlier in the call, `Type` first asks for it again for 300 ms (`refindFocus`): a keyboard extension reads as the app in front for a moment while Pinky's keyboard comes or goes.
+
+**What stays open.** The time between the last answer and the key, one request and the key's 12 ms; the keys of a long text typed by keys, 24 ms a character, with no look in between; a code field that only its name tells, which the driver does not judge; and, where the phone does not tell the focus, all the time after the one walk. The check makes the gap small, it does not close it. `TypeStats.Guard`, in the log as `guard=`, counts the last: `looked` when the walk found no new secure field, `partial` when it was cut short without finding one, `blind` when it failed too, `none` for later looks that made none. How often that is, is not known.
+
+**Through WebDriverAgent** (`wda_typeguard.go`) the look is `GET /element/active`, and `GET /element/<id>/name` for its type when it is another element than the look before. The clear asks for the element anyway, so a typing adds: the type, one more `/element/active` and, not on an iPad, `/wda/activeAppInfo` twice, before the clear and before the text; Return adds one `/element/active`. An allowed credential adds one to three more, for the field's label, placeholder and place. Not measured. While a notification is up WebDriverAgent looks for the focus in SpringBoard and finds none, so the look before the text goes by the tree then; the one before the clear looks in the app. When it finds no focus, or fails, one tree is asked for (`freshTree`; not measured), unless the app's trees are known to be slow, and the same rule applies; the log has `guard=looked` or `guard=blind`. WebDriverAgent runs its requests one at a time, so text sent while it builds a tree would go into whatever has the focus when that is done. So when the tree has not come after 5 s (`wdaLookWait`), or another one is in flight for 1 s more (`wdaBusyWait`), nothing is sent (`treeBuildingError`, `guard=building`): the request stays the one in flight until the phone answers, and the app counts as slow, so that the next typing skips the look. Typing in an app known to be slow, with no tree in flight, goes on without it. Without `append`, no focus is an error before that, as it was.
+
+Tests: `latefocus_test.go` (the gateway and the driver together, with a prompt that opens between the read and each kind of key), `wda_typeguard_test.go`.
+
+## The on-screen keyboard after typing (GitHub issue #470, 2027-01-01)
+
+Measured by the reporter on an iPhone 17 Pro Max, iOS 27.2.1, over USB, in Settings' search: three of five `phone_type` calls returned after 3.3 to 3.5 s with `keyboard hidden` and the old places. The on-screen keyboard then came back and moved the field and its close button up, and a tap by `find` 44 ms later turned on Dictation.
+
+Pinky's keyboard goes as `Type` ends (`releaseKeyboard`), and the phone shows its own about 1.5 s later (iPhone 13 mini, above). The gateway's settle waits for the picture to hold still, which it does in that gap. So `Type` now waits (`keyboardback.go`, `awaitKeyboard`) until a walk shows a keyboard (`keyboardShown`), then counts as an input, so that no tree pushed before it is used; the gateway's settle waits out the animation.
+
+- **When.** Only for an agent's typing that went in, into a field that had the focus, when the last read showed the keyboard. After a tap since that read nothing tells whether it was coming up, so it is expected, unless the last wait ended without one (a hardware keyboard, an app's own input view); a read that shows a keyboard has it expected again. Not for the person's typing, for Return without text, nor for `phone_key`, which hides the keyboard for a moment too.
+- **How long.** Until it is back: by the one measurement about 1.5 s, and up to one walk more. At most 3 s and the walk under way, whose budget is 1.5 s: about 4.5 s, or 8.5 s when the phone stops answering in the middle of it. It ends after 0.8 s without the focus in the same app, and at the person's input. After a Return that brought another app or a page without the field (one more walk tells) nothing is said; else the field lost its focus while the keyboards changed, and the result has the note.
+- **Not in time**, or the screen cannot be read: the result says so, and the next `phone_batch` step does not start from that read. After any note of `Type` or `Key` it does not.
+- `TypeStats.Keyboard`, in the log as `keyboard=`: `back`, `late`, `left` (the Return left the page), `lost` (the focus went otherwise), `unread`, `input`, `canceled`.
+
+Not checked on a phone: how long the keyboard takes on other iPhones and with SwiftKey, and whether a walk names a keyboard before its animation ends everywhere. A keyboard that `keyboardShown` does not recognize counts as `late`. Tests: `keyboardback_test.go`, `TestBatchReadsAgainAfterANote`.

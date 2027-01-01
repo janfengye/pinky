@@ -204,7 +204,9 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	path := filepath.Join(dir, "pinky.db")
-	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	// secure_delete overwrites what is deleted or replaced, such as a typed
+	// secret (HideInSteps), instead of leaving it in free space of the file.
+	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=secure_delete(ON)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -528,6 +530,26 @@ func (s *Store) SaveStep(ctx context.Context, st Step) error {
 		st.TaskID, st.Index, st.Tool, st.Args, st.Intent, st.Text, st.Status, ms(st.Started), st.Elapsed.Milliseconds(),
 		st.Before, st.After, st.ScreenText, st.Target.X, st.Target.Y, st.Target.W, st.Target.H, st.Point.X, st.Point.Y,
 		st.Screen.W, st.Screen.H)
+	return err
+}
+
+// HideInSteps puts mask in place of text in the intents of a task's steps,
+// and of inArgs, the text as JSON has it, in their arguments, which hold the
+// intent too: text that turned out to be a secret once they were kept.
+func (s *Store) HideInSteps(ctx context.Context, taskID, text, inArgs, mask string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, err := s.db.ExecContext(ctx, `UPDATE steps SET intent = REPLACE(intent, ?, ?), args = REPLACE(args, ?, ?) WHERE task_id = ?`,
+		text, mask, inArgs, mask, taskID)
+	return err
+}
+
+// HideInTitles puts mask in place of text in the titles of a task's
+// approvals, for the same reason.
+func (s *Store) HideInTitles(ctx context.Context, taskID, text, mask string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, err := s.db.ExecContext(ctx, `UPDATE approvals SET title = REPLACE(title, ?, ?) WHERE task_id = ?`, text, mask, taskID)
 	return err
 }
 

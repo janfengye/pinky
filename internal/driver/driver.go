@@ -392,6 +392,11 @@ func (opt TapOptions) Taps() int { return max(opt.Count, 1) }
 type TypeOptions struct {
 	Append bool // keep the field's current text
 	Submit bool // press Enter afterwards
+	// Judged is what the rules let the text go into. With it, a driver
+	// returns a FocusTakenError, and types nothing more, when another field
+	// has the focus right before it types. nil checks nothing: the person's
+	// own typing, and tools.
+	Judged *TypeJudged
 }
 
 // App is an installed app.
@@ -1205,6 +1210,53 @@ type CompanionInstaller interface {
 	InstallCompanion(ctx context.Context) error
 }
 
+// BatteryLimits is whether the phone limits an app's work in the background
+// to save battery.
+type BatteryLimits string
+
+// Battery limits.
+const (
+	BatteryUnknown   BatteryLimits = ""          // could not be read: never a problem to show
+	BatteryExempt    BatteryLimits = "exempt"    // exempt from battery optimization ("Unrestricted")
+	BatteryOptimized BatteryLimits = "optimized" // not exempt
+)
+
+// CompanionBattery is what the phone's battery settings mean for its
+// companion app.
+type CompanionBattery struct {
+	Limits BatteryLimits
+	// Freezes: the phone's maker is known to freeze apps that are not
+	// exempt, the companion among them, seconds after their last use
+	// (Samsung, GitHub issue #489), so the next call waits until the phone
+	// wakes the app, close to a minute.
+	Freezes bool
+}
+
+// Hurts reports whether the phone may freeze the companion app, which the
+// person can stop by exempting it.
+func (b CompanionBattery) Hurts() bool { return b.Freezes && b.Limits == BatteryOptimized }
+
+// CompanionBatteryReader is a Device that tells whether the phone's battery
+// settings hold its companion app back.
+type CompanionBatteryReader interface {
+	// CompanionBattery reads the setting, and changes nothing.
+	CompanionBattery(ctx context.Context) (CompanionBattery, error)
+	// AskCompanionBattery opens the phone's own question whether the app
+	// may always run in the background, on the phone's screen. Only the
+	// person's answer there changes the setting. Only when they ask. It
+	// returns the screen that opened.
+	AskCompanionBattery(ctx context.Context) (BatteryScreen, error)
+}
+
+// BatteryScreen is the phone's screen AskCompanionBattery opened.
+type BatteryScreen string
+
+// Battery screens.
+const (
+	BatteryQuestion BatteryScreen = "question" // the question, with Allow
+	BatteryAppInfo  BatteryScreen = "app_info" // the app's App info, where the person finds its battery use
+)
+
 // ErrNeedsReplace means the installed companion app is signed with another
 // key than the bundled one, so Android does not update it in place: only
 // removing it, which deletes all of its data on the phone, and installing
@@ -2000,6 +2052,11 @@ const (
 	CheckBackground   = "background"    // agents can work on a background display
 	CheckWiFi         = "wifi"          // the phone can be paired and used over Wi-Fi
 	CheckLocalNetwork = "local_network" // macOS: Pinky may look for phones on the local network
+
+	// CheckCompanionBattery: Android phones whose maker freezes apps
+	// (CompanionBattery.Freezes): Pinky on the phone is exempt from battery
+	// optimization. Skipped when the phone does not tell.
+	CheckCompanionBattery = "companion_battery"
 )
 
 // What to do, in Check.Fix.
@@ -2022,6 +2079,10 @@ const (
 	FixRestart          = "restart"            // restart the phone: a setting it has takes effect only then
 	FixSameNetwork      = "same_network"       // put the phone on the same Wi-Fi as this computer, one that lets devices reach each other
 	FixWiFiSetting      = "wifi_setting"       // turn on Use iPhones and iPads over Wi-Fi in Settings › Phones
+
+	// FixCompanionBattery: let Pinky on the phone use the battery without
+	// restrictions (AskCompanionBattery opens the phone's question).
+	FixCompanionBattery = "companion_battery"
 
 	// FixTurnOnCompanionByHand: turn Pinky on the phone's accessibility
 	// service on in the phone's accessibility settings, by hand: the phone

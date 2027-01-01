@@ -68,6 +68,10 @@ type Device struct {
 
 	tapPoint screen.Point // the last tap, for typing into the field under it
 	tapAt    time.Time
+	// focusWin is the window that had the focus as uiautomator last read
+	// the screen, at focusWinAt (typeguard.go).
+	focusWin   string
+	focusWinAt time.Time
 
 	inputNote   string // for the agent, about the last Type or Key (TakeInputNote)
 	emuLocation string // the place last sent to the emulator's console (switches.go)
@@ -89,6 +93,8 @@ type Device struct {
 	comp    companionLink
 	person  personWatch
 	textLog textLog // OCR failures, logged once until they change
+	// slowLogged is when companionSlow last logged, in Unix nanoseconds.
+	slowLogged atomic.Int64
 	// lang keeps the languages OCR reads the screen in (text.go); nil reads
 	// in ocr.Languages. The provider's Open sets it.
 	lang *ocr.Phone
