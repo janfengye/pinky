@@ -2,6 +2,16 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2027.101.3 (2027-01-01)
+
+- The mirror no longer cuts the corners off the screen of an iPhone with a Home button, such as the iPhone SE. Thanks to @ljh740.
+- The iPhone 6s to iPhone X now show their names instead of identifiers such as "iPhone10,1". Thanks to @ljh740.
+
+## 2027.101.2 (2027-01-01)
+
+- On Android phones, agents can now tell when Pinky cut a long text short, and can read the rest of it in parts. Before, it just ended in "…". One-time codes stay hidden in the full text too. Thanks to @jaqen3745 for suggesting it.
+- When an agent reads through a list and Pinky cuts some long lines short, the result now says so instead of calling the list complete.
+
 ## 2027.101.1 (2027-01-01)
 
 - Pinky now checks again right before an agent's text goes in, and stops if a password prompt or another app has come up in the meantime. A prompt that opens at the very last moment can still be missed. Thanks to @hpizaia for reporting it.
